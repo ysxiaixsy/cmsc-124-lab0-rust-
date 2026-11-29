@@ -385,6 +385,8 @@ tank and then stops the same way.
 | `stack` | a stash, then any value | `nil` | Puts the value on the end of the stash, changing the stash itself. Answers `nil`, because the change is the point. |
 | `grab` | a stash, then a position | the value there | The value at that position, counting from `0`. A position with nothing there is `Position 3 is out of range for a stash of 3.`, not `nil`, because `nil` could be a value the program stacked. |
 | `put` | a stash, a position, then any value | `nil` | Replaces the value at a position that already holds one. It never grows the stash, so a wrong position is an error instead of a gap; `stack` is the only way to add. |
+| `gas` | a whole number of steps, or `nil` | `nil` | Gives the program exactly that many steps from here on, or no limit with `nil`. Only once per program: a second call is `Gas was already set on line 2.` Anything else is `Gas must be a whole number of steps or nil.` See Gas under Semantics. |
+| `gas_left` | none | a number, or `nil` | The steps still in the tank, or `nil` when the program runs without a limit. |
 
 ```
 hold total = 0;
@@ -461,6 +463,7 @@ Runtime errors name the line and stop the program:
 [line 3] Runtime error: Expected 2 arguments but got 1.
 [line 4] Runtime error: Can only call motions.
 [line 5] Runtime error: Stack overflow.
+[line 3] Runtime error: Out of gas (20000000 steps).
 [line 3] Runtime error: Can't assign to locked 'x'.
 [line 4] Runtime error: Position 1 is out of range for a stash of 1.
 ```
@@ -475,6 +478,7 @@ The parser reports syntax errors with the token line and continues recovery at a
 | runtime type error, division by zero, or an undefined variable | 70 |
 | assigning to a locked binding, or redeclaring one in its own scope | 70 |
 | a call with the wrong number of arguments, a call of something that is not a function, or calls nested past the stack limit | 70 |
+| running out of gas, or setting gas a second time | 70 |
 | `spill` failing to read standard input, such as input that is not valid UTF-8, or `digits` given something that is neither a string nor `nil` | 70 |
 | a native given the wrong kind of argument, or a position that is not whole or does not fit (`slice`, `grab`, `put`) | 70 |
 
