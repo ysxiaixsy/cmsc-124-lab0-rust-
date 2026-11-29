@@ -40,6 +40,7 @@ pub enum Tokentypes {
     Motion,     // function
     Pause,      // break
     Typeshi,    // return
+    Deal,       // all or nothing: run it back on failure
 }
 
 #[derive(Debug, Clone)]

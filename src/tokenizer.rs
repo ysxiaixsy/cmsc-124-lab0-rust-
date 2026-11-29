@@ -62,6 +62,7 @@ fn keyword(word: &str) -> Option<Tokentypes> {
         "motion" => Tokentypes::Motion,
         "pause" => Tokentypes::Pause,
         "typeshi" => Tokentypes::Typeshi,
+        "deal" => Tokentypes::Deal,
         "true" | "nocap" => Tokentypes::True,
         "false" | "cap" => Tokentypes::False,
         "nil" => Tokentypes::Nil,
