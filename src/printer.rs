@@ -85,7 +85,7 @@ fn print_expression(expr: &Expr) -> String {
     match expr {
         Expr::Literal(Literal::Nil) => "nil".to_string(),
         // {:?} always prints a decimal point, so 5 comes out as 5.0 and every number looks the same
-        Expr::Literal(Literal::Number(value)) => format!("{:?}", value),
+        Expr::Literal(Literal::Number(value)) => format!("{value:?}"),
         // debug escaping keeps multiline strings on one output line and backslashes unambiguous
         Expr::Literal(Literal::String(text)) => format!("{text:?}"),
         Expr::Literal(Literal::Boolean(true)) => "nocap".to_string(),

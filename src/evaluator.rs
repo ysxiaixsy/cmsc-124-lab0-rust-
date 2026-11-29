@@ -1,8 +1,8 @@
-use std::fmt;
 use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Program, Stmt};
 use crate::environment::Environment;
+use crate::error::RuntimeError;
 use crate::tokens::{Token, Tokentypes};
 use crate::value::{Function, Value};
 
@@ -11,29 +11,6 @@ use crate::value::{Function, Value};
 // overflow it and abort the process. the quarter held back is for the last call's own body,
 // which the parser has already limited to MAX_NESTING levels
 const CALL_STACK_BYTES: usize = crate::STACK_BYTES / 4 * 3;
-
-#[derive(Debug, Clone)]
-pub struct RuntimeError {
-    pub line: usize,
-    pub message: String,
-}
-
-impl RuntimeError {
-    pub fn new(token: &Token, message: &str) -> Self {
-        Self {
-            line: token.line,
-            message: message.to_string(),
-        }
-    }
-}
-
-impl fmt::Display for RuntimeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[line {}] Runtime error: {}", self.line, self.message)
-    }
-}
-
-impl std::error::Error for RuntimeError {}
 
 // what a bare expression statement does with its value. a `spittin` statement always emits;
 // this only decides whether an expression statement does too, which is the single difference
@@ -114,24 +91,18 @@ impl Interpreter<'_> {
     ) -> Result<Flow, RuntimeError> {
         match statement {
             // evaluated either way: the value is what gets dropped, never the work
-            Stmt::Expression(expr) => {
+            Stmt::Expression(expr) | Stmt::Print(expr) => {
                 let value = self.evaluate_expression(expr, environment)?;
-                if let Output::EveryValue = self.output {
+                if matches!(statement, Stmt::Print(_)) || matches!(self.output, Output::EveryValue)
+                {
                     (self.emit)(value);
                 }
-            }
-            Stmt::Print(expr) => {
-                let value = self.evaluate_expression(expr, environment)?;
-                (self.emit)(value);
             }
             Stmt::Hold { name, initializer } => {
                 // the name is bound only after the initializer finishes, so `hold x = x + 1;`
                 // reads the previous x, even when that x lives in an enclosing scope and this
                 // hold is about to shadow it. `hold y = y;` fails unless some scope has a y
-                let value = match initializer {
-                    Some(expr) => self.evaluate_expression(expr, environment)?,
-                    None => Value::Nil,
-                };
+                let value = self.evaluate_optional(initializer.as_ref(), environment)?;
                 environment.declare(name, value, false)?;
             }
             // the same as a hold, except that the binding it makes refuses every later
@@ -155,10 +126,7 @@ impl Interpreter<'_> {
                 )?;
             }
             Stmt::Return(value) => {
-                let value = match value {
-                    Some(expr) => self.evaluate_expression(expr, environment)?,
-                    None => Value::Nil,
-                };
+                let value = self.evaluate_optional(value.as_ref(), environment)?;
                 return Ok(Flow::Return(value));
             }
             Stmt::Pause => return Ok(Flow::Break),
@@ -263,18 +231,17 @@ impl Interpreter<'_> {
                 arguments,
             } => {
                 let callee = self.evaluate_expression(callee, environment)?;
-                let mut values = Vec::with_capacity(arguments.len());
-                for argument in arguments {
-                    values.push(self.evaluate_expression(argument, environment)?);
-                }
+                let values = arguments
+                    .iter()
+                    .map(|argument| self.evaluate_expression(argument, environment))
+                    .collect::<Result<Vec<_>, _>>()?;
                 match callee {
                     Value::Function(function) => self.call(&function, values, paren),
                     // a native runs in the host, so there is no scope to make and no body to
                     // walk. its count is checked first, the same as a motion's
                     Value::Native(native) => {
                         check_arity(paren, native.arity, values.len())?;
-                        (native.run)(&values)
-                            .map_err(|message| RuntimeError::new(paren, &message))
+                        (native.run)(&values).map_err(|message| RuntimeError::new(paren, message))
                     }
                     _ => Err(RuntimeError::new(paren, "Can only call motions.")),
                 }
@@ -287,56 +254,20 @@ impl Interpreter<'_> {
                 // evaluate in source order and propagate the first operand error
                 let left = self.evaluate_expression(left, environment)?;
                 let right = self.evaluate_expression(right, environment)?;
-                match operator.token_type {
-                    Tokentypes::Plus => match (left, right) {
-                        (Value::Number(left), Value::Number(right)) => {
-                            Ok(Value::Number(left + right))
-                        }
-                        (Value::String(mut left), Value::String(right)) => {
-                            left.push_str(&right);
-                            Ok(Value::String(left))
-                        }
-                        _ => Err(RuntimeError::new(
-                            operator,
-                            "Operands must be two numbers or two strings.",
-                        )),
-                    },
-                    Tokentypes::Minus | Tokentypes::Star | Tokentypes::Slash => {
-                        let (left, right) = number_operands(operator, &left, &right)?;
-                        let value = match operator.token_type {
-                            Tokentypes::Minus => left - right,
-                            Tokentypes::Star => left * right,
-                            Tokentypes::Slash if right == 0.0 => {
-                                return Err(RuntimeError::new(operator, "Division by zero."));
-                            }
-                            Tokentypes::Slash => left / right,
-                            _ => unreachable!(),
-                        };
-                        Ok(Value::Number(value))
-                    }
-                    // comparison is numbers only, and answers with a boolean rather than a
-                    // number
-                    Tokentypes::LessThan
-                    | Tokentypes::LessThanEqual
-                    | Tokentypes::GreaterThan
-                    | Tokentypes::GreaterThanEqual => {
-                        let (left, right) = number_operands(operator, &left, &right)?;
-                        let value = match operator.token_type {
-                            Tokentypes::LessThan => left < right,
-                            Tokentypes::LessThanEqual => left <= right,
-                            Tokentypes::GreaterThan => left > right,
-                            Tokentypes::GreaterThanEqual => left >= right,
-                            _ => unreachable!(),
-                        };
-                        Ok(Value::Boolean(value))
-                    }
-                    // equality takes any pair. Value compares its variant first, so a number
-                    // and a string are unequal rather than an error, and nil equals only nil
-                    Tokentypes::EqualEqual => Ok(Value::Boolean(left == right)),
-                    Tokentypes::NotEqual => Ok(Value::Boolean(left != right)),
-                    _ => Err(unsupported_operator(operator)),
-                }
+                binary(operator, left, right)
             }
+        }
+    }
+
+    // a missing initializer or typeshi value is nil
+    fn evaluate_optional(
+        &mut self,
+        expr: Option<&Expr>,
+        environment: &Environment,
+    ) -> Result<Value, RuntimeError> {
+        match expr {
+            Some(expr) => self.evaluate_expression(expr, environment),
+            None => Ok(Value::Nil),
         }
     }
 
@@ -380,8 +311,57 @@ fn check_arity(paren: &Token, expected: usize, got: usize) -> Result<(), Runtime
     if expected == got {
         return Ok(());
     }
-    let message = format!("Expected {expected} arguments but got {got}.");
-    Err(RuntimeError::new(paren, &message))
+    Err(RuntimeError::new(
+        paren,
+        format!("Expected {expected} arguments but got {got}."),
+    ))
+}
+
+// apply a binary operator to operands that have already been evaluated
+fn binary(operator: &Token, left: Value, right: Value) -> Result<Value, RuntimeError> {
+    // the arithmetic and comparison operators share one operand check
+    let numeric = |apply: fn(f64, f64) -> Value| {
+        let (left, right) = number_operands(operator, &left, &right)?;
+        Ok(apply(left, right))
+    };
+    match operator.token_type {
+        Tokentypes::Plus => add(operator, left, right),
+        Tokentypes::Minus => numeric(|left, right| Value::Number(left - right)),
+        Tokentypes::Star => numeric(|left, right| Value::Number(left * right)),
+        // the operand check comes first, so a string divided by zero is a type error
+        Tokentypes::Slash => {
+            let (left, right) = number_operands(operator, &left, &right)?;
+            if right == 0.0 {
+                return Err(RuntimeError::new(operator, "Division by zero."));
+            }
+            Ok(Value::Number(left / right))
+        }
+        // comparison is numbers only, and answers with a boolean rather than a number
+        Tokentypes::LessThan => numeric(|left, right| Value::Boolean(left < right)),
+        Tokentypes::LessThanEqual => numeric(|left, right| Value::Boolean(left <= right)),
+        Tokentypes::GreaterThan => numeric(|left, right| Value::Boolean(left > right)),
+        Tokentypes::GreaterThanEqual => numeric(|left, right| Value::Boolean(left >= right)),
+        // equality takes any pair. Value compares its variant first, so a number and a
+        // string are unequal rather than an error, and nil equals only nil
+        Tokentypes::EqualEqual => Ok(Value::Boolean(left == right)),
+        Tokentypes::NotEqual => Ok(Value::Boolean(left != right)),
+        _ => Err(unsupported_operator(operator)),
+    }
+}
+
+// + is the one operator that takes two kinds: it adds numbers and joins strings
+fn add(operator: &Token, left: Value, right: Value) -> Result<Value, RuntimeError> {
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => Ok(Value::Number(left + right)),
+        (Value::String(mut left), Value::String(right)) => {
+            left.push_str(&right);
+            Ok(Value::String(left))
+        }
+        _ => Err(RuntimeError::new(
+            operator,
+            "Operands must be two numbers or two strings.",
+        )),
+    }
 }
 
 // every operator that needs two numbers asks here, so their diagnostics cannot drift apart
