@@ -5,6 +5,7 @@ mod evaluator;
 mod natives;
 mod parser;
 mod printer;
+mod runtime;
 mod tokenizer;
 mod tokens;
 mod value;

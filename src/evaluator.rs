@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::ast::{Expr, Literal, Program, Stmt};
 use crate::environment::Environment;
 use crate::error::RuntimeError;
+use crate::runtime::Runtime;
 use crate::tokens::{Token, Tokentypes};
 use crate::value::{Function, Value};
 
@@ -47,6 +48,7 @@ pub fn evaluate(
         output,
         emit: &mut emit,
         stack_base: stack_address(),
+        runtime: Runtime::new(),
     };
     // the parser rejects a typeshi outside a motion, so nothing at the top level can return
     interpreter.execute_all(&program.statements, environment)?;
@@ -65,6 +67,8 @@ struct Interpreter<'a> {
     emit: &'a mut dyn FnMut(Value),
     // where the host stack stood when the run began. calls measure their depth from here
     stack_base: usize,
+    // what natives can read and change about the run in progress
+    runtime: Runtime,
 }
 
 impl Interpreter<'_> {
@@ -241,7 +245,9 @@ impl Interpreter<'_> {
                     // walk. its count is checked first, the same as a motion's
                     Value::Native(native) => {
                         check_arity(paren, native.arity, values.len())?;
-                        (native.run)(&values).map_err(|message| RuntimeError::new(paren, message))
+                        self.runtime.line = paren.line;
+                        (native.run)(&mut self.runtime, &values)
+                            .map_err(|message| RuntimeError::new(paren, message))
                     }
                     _ => Err(RuntimeError::new(paren, "Can only call motions.")),
                 }
