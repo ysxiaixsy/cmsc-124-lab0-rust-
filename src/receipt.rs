@@ -155,7 +155,7 @@ fn preview_inner(value: &Value, width: Option<usize>, open: &mut Vec<*const Stas
                     && index > 0
                     && text.chars().count() > width
                 {
-                    text.push_str(&format!("\u{2026} {} more", items.len() - index));
+                    text.push_str(&format!(", \u{2026} {} more", items.len() - index));
                     break;
                 }
                 if index > 0 {
