@@ -341,6 +341,35 @@ Only `cap` and `nil` are falsey; all other values, including zero, the empty str
 - Call depth: calls run on the interpreter's own 256 MB stack. A call is refused with the runtime error `Stack overflow.`, exit `70`, once three quarters of that stack is in use, so unbounded recursion ends in a diagnostic instead of crashing the process. The limit is measured in stack, not in calls, so the depth it allows depends on how deeply each call nests and on the build: a minimal recursive function gets about 200,000 calls deep in the release build, and `tests/lab5/functions/recursion.trap` holds every build to at least 10,000.
 - An error inside a function reports the line it happened on, not the line of the call, and stops the whole program. A failed call reports the line of its `(`.
 
+### Gas
+
+TrapScript has no infinite loops. Every program runs on one tank of steps, and when the tank is
+empty the program stops with a runtime error that says so, instead of hanging until someone
+presses Ctrl+C or the test harness gives up after 15 seconds. This follows the language's one
+rule: a program that is stuck can't pass for one that is still working.
+
+- What costs a step: every statement run (a block and a loop count as statements), every `spin` condition check, and every call, natives included. So `spin (nocap) {}` still runs dry: its empty body is a block, and each check costs a step. The count is exact, so the same program always uses the same number of steps.
+- The default tank: 20,000,000 steps. A real program never notices it. A loop that never ends stops on its own in about a second in the release build (a busy loop took 1.2 s and an empty one 0.6 s on our machine), well inside the harness's limit.
+- One tank: the whole program shares it. Loops one after another, nested loops, motions, and recursion all draw from it, so the second of two loops starts with what the first left, and an inner loop's passes are paid for on every outer pass. A separate tank per loop would let nesting multiply the budget.
+- Setting it: `gas(n)` gives the program exactly `n` steps from that line on, and `gas(nil)` takes the limit away, on purpose and in plain sight. A program sets its gas once. A second call is the runtime error `Gas was already set on line 2.`, because a loop that called `gas(1000)` on every pass would otherwise refill its own tank forever. Steps used before the call came out of the default tank.
+- Reading it: `gas_left()` is the steps still in the tank, or `nil` with no limit. A `spittin gas_left();` spends its own two steps, the statement and the call, before the tank is read.
+- Running out: the runtime error `Out of gas (20000000 steps).`, exit `70`, on the line the program had reached. Anything printed before it stays printed.
+- In the REPL each line is its own program, so each line gets a full tank and can set its own gas once.
+- Unbounded recursion usually reaches the stack limit (`Stack overflow.`) before the default tank runs dry, because each call fills the host stack faster than it burns steps. With a smaller tank set by `gas(n)`, recursion runs out of gas like a loop.
+- Precedent: Ethereum charges gas for every step for the same reason. Anyone can run code there, so no program can be allowed to run forever.
+
+```
+gas(100);
+hold i = 0;
+spin (i < 10) {
+  spittin i;
+}
+```
+
+This prints `0` until the tank runs dry, then reports `Out of gas (100 steps).` on line 3.
+Without the `gas(100);` line the same program prints `0` for about a second on the default
+tank and then stops the same way.
+
 ## Native functions
 
 
