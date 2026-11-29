@@ -194,8 +194,8 @@ impl Parser {
         Ok(Stmt::Locked { name, value })
     }
 
-    // statement -> block | ongStatement | spinStatement | pauseStatement | returnStatement
-    //            | printStatement | expressionStatement
+    // statement -> block | ongStatement | spinStatement | pauseStatement | dealStatement
+    //            | returnStatement | printStatement | expressionStatement
     // the leading token is the only thing that distinguishes them, so one token of
     // lookahead picks the branch and no backtracking is needed
     fn statement(&mut self) -> Result<Stmt, ParseError> {
@@ -210,6 +210,9 @@ impl Parser {
         }
         if self.match_types(&[Tokentypes::Pause]) {
             return self.pause_statement();
+        }
+        if self.match_types(&[Tokentypes::Deal]) {
+            return self.deal_statement();
         }
         if self.match_types(&[Tokentypes::Typeshi]) {
             return self.return_statement();
@@ -308,6 +311,26 @@ impl Parser {
     // block -> "{" declaration* "}"
     // a block is a statement, so it nests anywhere a statement can, and its closing brace
     // ends it: no semicolon follows
+    // dealStatement -> "deal" block ( "nah" block )?
+    // both parts must be blocks: a deal is about a group of changes, and braces make plain
+    // where the group starts and ends
+    fn deal_statement(&mut self) -> Result<Stmt, ParseError> {
+        let keyword = self.previous().clone();
+        self.consume(Tokentypes::LeftBrace, "Expect '{' after deal.")?;
+        let body = self.block_statements()?;
+        let fallback = if self.match_types(&[Tokentypes::Nah]) {
+            self.consume(Tokentypes::LeftBrace, "Expect '{' after nah.")?;
+            Some(self.block_statements()?)
+        } else {
+            None
+        };
+        Ok(Stmt::Deal {
+            keyword,
+            body,
+            fallback,
+        })
+    }
+
     fn block(&mut self) -> Result<Stmt, ParseError> {
         Ok(Stmt::Block(self.block_statements()?))
     }
@@ -654,6 +677,7 @@ impl Parser {
                 | Tokentypes::Motion
                 | Tokentypes::Typeshi
                 | Tokentypes::Pause
+                | Tokentypes::Deal
                 | Tokentypes::Spittin
                 | Tokentypes::LeftBrace
                 | Tokentypes::RightBrace => return,

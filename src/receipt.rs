@@ -96,7 +96,8 @@ fn same_place(a: &Stop, b: &Stop) -> bool {
                 name: b, line: y, ..
             },
         ) => a == b && x == y,
-        (Stop::Spin { line: x }, Stop::Spin { line: y }) => x == y,
+        (Stop::Spin { line: x }, Stop::Spin { line: y })
+        | (Stop::Deal { line: x }, Stop::Deal { line: y }) => x == y,
         _ => false,
     }
 }
@@ -117,6 +118,7 @@ fn stop_line(stop: &Stop, width: Option<usize>) -> String {
             format!("in {name}({}), called from line {line}", given.join(", "))
         }
         Stop::Spin { line } => format!("in spin at line {line}"),
+        Stop::Deal { line } => format!("in deal at line {line}, run back"),
     }
 }
 

@@ -60,6 +60,16 @@ fn print_statement(statement: &Stmt) -> String {
             text.push(')');
             text
         }
+        // the body and the fallback print as blocks: (deal (block ...) (block ...))
+        Stmt::Deal { body, fallback, .. } => {
+            let mut text = format!("(deal {}", print_block(body));
+            if let Some(fallback) = fallback {
+                text.push(' ');
+                text.push_str(&print_block(fallback));
+            }
+            text.push(')');
+            text
+        }
         Stmt::Spin {
             condition, body, ..
         } => format!(

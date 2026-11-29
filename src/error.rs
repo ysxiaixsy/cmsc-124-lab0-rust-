@@ -57,6 +57,10 @@ pub enum Stop {
     Spin {
         line: usize,
     },
+    // a deal with no fallback: it was run back, then the error carried on
+    Deal {
+        line: usize,
+    },
 }
 
 impl RuntimeError {

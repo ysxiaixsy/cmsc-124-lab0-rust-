@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Program, Stmt};
-use crate::environment::Environment;
+use crate::environment::{Environment, Snapshot};
 use crate::error::{Failed, RuntimeError, Stop};
 use crate::runtime::Runtime;
 use crate::tokens::{Token, Tokentypes};
@@ -182,6 +182,33 @@ impl Interpreter<'_> {
                         }
                         error
                     });
+            }
+            // a deal happens completely or not at all. everything it could change is copied
+            // before it runs; if it fails, the copies go back, so not even half of it stays
+            // done. with a fallback, that runs instead and the program carries on. without
+            // one, the error carries on too, after the program is back as it was. a typeshi or
+            // pause inside it is a success, and passes up like any other
+            Stmt::Deal {
+                keyword,
+                body,
+                fallback,
+            } => {
+                let snapshot = Snapshot::take(environment);
+                return match self.execute_all(body, &environment.child()) {
+                    Ok(flow) => Ok(flow),
+                    Err(mut error) => {
+                        snapshot.restore();
+                        match fallback {
+                            Some(fallback) => self.execute_all(fallback, &environment.child()),
+                            None => {
+                                if self.runtime.receipts.is_some() {
+                                    error.trail.push(Stop::Deal { line: keyword.line });
+                                }
+                                Err(error)
+                            }
+                        }
+                    }
+                };
             }
             // the block's scope is released when this arm ends, however it ends, unless a
             // function declared inside it is still holding on. the enclosing scope was never
@@ -418,7 +445,7 @@ fn statement_line(statement: &Stmt) -> Option<usize> {
     match statement {
         Stmt::Hold { name, .. } | Stmt::Locked { name, .. } => Some(name.line),
         Stmt::Motion(declaration) => Some(declaration.name.line),
-        Stmt::Spin { keyword, .. } => Some(keyword.line),
+        Stmt::Spin { keyword, .. } | Stmt::Deal { keyword, .. } => Some(keyword.line),
         _ => None,
     }
 }
