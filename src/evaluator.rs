@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Program, Stmt};
 use crate::environment::Environment;
-use crate::error::RuntimeError;
+use crate::error::{Failed, RuntimeError};
 use crate::runtime::Runtime;
 use crate::tokens::{Token, Tokentypes};
 use crate::value::{Function, Value};
@@ -221,7 +221,11 @@ impl Interpreter<'_> {
                 match operator.token_type {
                     Tokentypes::Minus => match right {
                         Value::Number(value) => Ok(Value::Number(-value)),
-                        _ => Err(RuntimeError::new(operator, "Operand must be a number.")),
+                        _ => Err(RuntimeError::new(operator, "Operand must be a number.")
+                            .with_failed(Failed::Unary {
+                                operator: operator.lexeme.clone(),
+                                right,
+                            })),
                     },
                     // ! takes any value on purpose: the truthiness rule decides, so there is
                     // nothing to type check
@@ -269,14 +273,30 @@ impl Interpreter<'_> {
                 match callee {
                     Value::Function(function) => self.call(&function, values, paren),
                     // a native runs in the host, so there is no scope to make and no body to
-                    // walk. its count is checked first, the same as a motion's
+                    // walk. its count is checked first, the same as a motion's. a failure keeps
+                    // the call and its arguments for the receipt
                     Value::Native(native) => {
-                        check_arity(paren, native.arity, values.len())?;
-                        self.runtime.line = paren.line;
-                        (native.run)(&mut self.runtime, &values)
-                            .map_err(|message| RuntimeError::new(paren, message))
+                        let checked =
+                            check_arity(paren, native.arity, values.len()).and_then(|()| {
+                                self.runtime.line = paren.line;
+                                (native.run)(&mut self.runtime, &values)
+                                    .map_err(|message| RuntimeError::new(paren, message))
+                            });
+                        checked.map_err(|error| {
+                            error.with_failed(Failed::Call {
+                                callee: Value::Native(native),
+                                arguments: values,
+                            })
+                        })
                     }
-                    _ => Err(RuntimeError::new(paren, "Can only call motions.")),
+                    callee => Err(
+                        RuntimeError::new(paren, "Can only call motions.").with_failed(
+                            Failed::Call {
+                                callee,
+                                arguments: values,
+                            },
+                        ),
+                    ),
                 }
             }
             Expr::Binary {
@@ -318,12 +338,17 @@ impl Interpreter<'_> {
     // where it was written
     fn call(
         &mut self,
-        function: &Function,
+        function: &Rc<Function>,
         arguments: Vec<Value>,
         paren: &Token,
     ) -> Result<Value, RuntimeError> {
         let declaration = &function.declaration;
-        check_arity(paren, declaration.params.len(), arguments.len())?;
+        if let Err(error) = check_arity(paren, declaration.params.len(), arguments.len()) {
+            return Err(error.with_failed(Failed::Call {
+                callee: Value::Function(Rc::clone(function)),
+                arguments,
+            }));
+        }
         if self.stack_base.abs_diff(stack_address()) > CALL_STACK_BYTES {
             return Err(RuntimeError::new(paren, "Stack overflow."));
         }
@@ -370,20 +395,35 @@ fn check_arity(paren: &Token, expected: usize, got: usize) -> Result<(), Runtime
     ))
 }
 
-// apply a binary operator to operands that have already been evaluated
+// apply a binary operator to operands that have already been evaluated. a failure keeps both
+// operands, so a receipt can show exactly what was combined
 fn binary(operator: &Token, left: Value, right: Value) -> Result<Value, RuntimeError> {
+    if let Tokentypes::Plus = operator.token_type {
+        return add(operator, left, right);
+    }
+    numeric(operator, &left, &right).map_err(|error| {
+        error.with_failed(Failed::Binary {
+            left,
+            operator: operator.lexeme.clone(),
+            right,
+        })
+    })
+}
+
+// every operator but + reads its operands without taking them, so they are still there for the
+// receipt when it fails
+fn numeric(operator: &Token, left: &Value, right: &Value) -> Result<Value, RuntimeError> {
     // the arithmetic and comparison operators share one operand check
     let numeric = |apply: fn(f64, f64) -> Value| {
-        let (left, right) = number_operands(operator, &left, &right)?;
+        let (left, right) = number_operands(operator, left, right)?;
         Ok(apply(left, right))
     };
     match operator.token_type {
-        Tokentypes::Plus => add(operator, left, right),
         Tokentypes::Minus => numeric(|left, right| Value::Number(left - right)),
         Tokentypes::Star => numeric(|left, right| Value::Number(left * right)),
         // the operand check comes first, so a string divided by zero is a type error
         Tokentypes::Slash => {
-            let (left, right) = number_operands(operator, &left, &right)?;
+            let (left, right) = number_operands(operator, left, right)?;
             if right == 0.0 {
                 return Err(RuntimeError::new(operator, "Division by zero."));
             }
@@ -410,10 +450,15 @@ fn add(operator: &Token, left: Value, right: Value) -> Result<Value, RuntimeErro
             left.push_str(&right);
             Ok(Value::String(left))
         }
-        _ => Err(RuntimeError::new(
+        (left, right) => Err(RuntimeError::new(
             operator,
             "Operands must be two numbers or two strings.",
-        )),
+        )
+        .with_failed(Failed::Binary {
+            left,
+            operator: operator.lexeme.clone(),
+            right,
+        })),
     }
 }
 
