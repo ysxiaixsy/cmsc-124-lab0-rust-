@@ -28,6 +28,8 @@ const NATIVES: &[Native] = &[
     native!(stack, 2),
     native!(grab, 2),
     native!(put, 3),
+    native!(gas, 1),
+    native!(gas_left, 0),
 ];
 
 // the global scope a program starts in: empty except for the natives, which are bound before
@@ -201,4 +203,27 @@ fn stash_position(value: &Value, length: usize) -> Result<usize, String> {
         ));
     }
     Ok(index)
+}
+
+// gas(steps): the program gets exactly this many steps from here on, or no limit with nil.
+// a program sets its gas once; Gas::set refuses a second call, naming the line of the first
+fn gas(runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
+    let size = match &arguments[0] {
+        Value::Nil => None,
+        steps => match position(steps) {
+            Some(steps) => Some(steps as u64),
+            None => return Err("Gas must be a whole number of steps or nil.".to_string()),
+        },
+    };
+    runtime.gas.set(size, runtime.line)?;
+    Ok(Value::Nil)
+}
+
+// gas_left(): the steps still in the tank, or nil when the program runs without a limit. the
+// count is exact, so the same program always gets the same answer
+fn gas_left(runtime: &mut Runtime, _arguments: &[Value]) -> Result<Value, String> {
+    Ok(match runtime.gas.left() {
+        Some(left) => Value::Number(left as f64),
+        None => Value::Nil,
+    })
 }
