@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Program, Stmt};
 use crate::environment::Environment;
-use crate::error::{Failed, RuntimeError};
+use crate::error::{Failed, RuntimeError, Stop};
 use crate::runtime::Runtime;
 use crate::tokens::{Token, Tokentypes};
 use crate::value::{Function, Value};
@@ -51,9 +51,17 @@ pub fn evaluate(
         runtime: Runtime::new(),
         line: 1,
     };
-    // the parser rejects a typeshi outside a motion, so nothing at the top level can return
-    interpreter.execute_all(&program.statements, environment)?;
-    Ok(())
+    // the parser rejects a typeshi outside a motion, so nothing at the top level can return.
+    // an error that got this far is written up as a receipt if the program asked for one
+    match interpreter.execute_all(&program.statements, environment) {
+        Ok(_) => Ok(()),
+        Err(mut error) => {
+            if let Some(limits) = interpreter.runtime.receipts {
+                error.receipt = Some(crate::receipt::render(&error, limits));
+            }
+            Err(error)
+        }
+    }
 }
 
 // roughly where the host stack has reached: the address of a local in the current frame
@@ -165,24 +173,43 @@ impl Interpreter<'_> {
                 condition,
                 body,
             } => {
-                // each condition check costs a step too, so even `spin (nocap) {}` runs dry
-                while {
-                    self.line = keyword.line;
-                    self.burn()?;
-                    is_truthy(&self.evaluate_expression(condition, environment)?)
-                } {
-                    match self.execute(body, environment)? {
-                        Flow::Next => {}
-                        Flow::Break => break,
-                        Flow::Return(value) => return Ok(Flow::Return(value)),
-                    }
-                }
+                // an error leaving the loop notes the loop, for the receipt
+                return self
+                    .spin(keyword, condition, body, environment)
+                    .map_err(|mut error| {
+                        if self.runtime.receipts.is_some() {
+                            error.trail.push(Stop::Spin { line: keyword.line });
+                        }
+                        error
+                    });
             }
             // the block's scope is released when this arm ends, however it ends, unless a
             // function declared inside it is still holding on. the enclosing scope was never
             // replaced, so there is nothing to restore after an error
             Stmt::Block(statements) => {
                 return self.execute_all(statements, &environment.child());
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    // each condition check costs a step too, so even `spin (nocap) {}` runs dry
+    fn spin(
+        &mut self,
+        keyword: &Token,
+        condition: &Expr,
+        body: &Stmt,
+        environment: &Environment,
+    ) -> Result<Flow, RuntimeError> {
+        while {
+            self.line = keyword.line;
+            self.burn()?;
+            is_truthy(&self.evaluate_expression(condition, environment)?)
+        } {
+            match self.execute(body, environment)? {
+                Flow::Next => {}
+                Flow::Break => break,
+                Flow::Return(value) => return Ok(Flow::Return(value)),
             }
         }
         Ok(Flow::Next)
@@ -353,6 +380,9 @@ impl Interpreter<'_> {
             return Err(RuntimeError::new(paren, "Stack overflow."));
         }
 
+        // a receipt shows what each call was given, so the arguments are copied before the
+        // body can change them, but only once the program has asked for receipts
+        let given = self.runtime.receipts.is_some().then(|| arguments.clone());
         let scope = function.closure.child();
         for (param, argument) in declaration.params.iter().zip(arguments) {
             scope.define(&param.lexeme, argument);
@@ -360,9 +390,24 @@ impl Interpreter<'_> {
 
         // running off the end of the body is the same as a bare `typeshi;`. the parser only
         // allows a pause inside a spin of the same body, so one can never reach this far
-        match self.execute_all(&declaration.body, &scope)? {
-            Flow::Return(value) => Ok(value),
-            Flow::Next | Flow::Break => Ok(Value::Nil),
+        match self.execute_all(&declaration.body, &scope) {
+            Ok(Flow::Return(value)) => Ok(value),
+            Ok(Flow::Next | Flow::Break) => Ok(Value::Nil),
+            Err(mut error) => {
+                if let Some(arguments) = given {
+                    error.trail.push(Stop::Call {
+                        name: declaration.name.lexeme.clone(),
+                        params: declaration
+                            .params
+                            .iter()
+                            .map(|p| p.lexeme.clone())
+                            .collect(),
+                        arguments,
+                        line: paren.line,
+                    });
+                }
+                Err(error)
+            }
         }
     }
 }
