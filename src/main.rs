@@ -27,9 +27,15 @@ const USAGE: &str = "Usage:\n  ./run\n  ./run --tokenize\n  ./run --parse\n  ./r
 // evaluator::CALL_STACK_BYTES is the share of it that calls are allowed to fill.
 const STACK_BYTES: usize = 256 * 1024 * 1024;
 
+// Exit codes, following sysexits: 65 (EX_DATAERR) for a bad command line, unreadable file, or
+// scan or parse error, and 70 (EX_SOFTWARE) for a runtime error or an interpreter failure.
+const EXIT_OK: u8 = 0;
+const EXIT_BAD_INPUT: u8 = 65;
+const EXIT_RUNTIME_ERROR: u8 = 70;
+
 #[derive(Clone, Copy)]
 enum Stage {
-    Run, // Lab 0: echo the source until program execution arrives in Lab 4.
+    Run,
     Tokenize,
     Parse,
     Eval,
@@ -40,11 +46,13 @@ fn main() -> ExitCode {
         Ok(interpreter) => interpreter,
         Err(error) => {
             eprintln!("Error: Failed to start the interpreter: {error}");
-            return ExitCode::from(70);
+            return ExitCode::from(EXIT_RUNTIME_ERROR);
         }
     };
     // Joining only fails after a panic, which has already printed its own message.
-    interpreter.join().unwrap_or(ExitCode::from(70))
+    interpreter
+        .join()
+        .unwrap_or(ExitCode::from(EXIT_RUNTIME_ERROR))
 }
 
 fn run_cli() -> ExitCode {
@@ -82,7 +90,7 @@ fn run_cli() -> ExitCode {
                     "Error: Failed to read '{}': {error}",
                     Path::new(&path).display()
                 );
-                ExitCode::from(65)
+                ExitCode::from(EXIT_BAD_INPUT)
             }
         }
     } else {
@@ -93,7 +101,7 @@ fn run_cli() -> ExitCode {
 
 fn usage_error(message: &str) -> ExitCode {
     eprintln!("Error: {message}\n{USAGE}");
-    ExitCode::from(65)
+    ExitCode::from(EXIT_BAD_INPUT)
 }
 
 // Files and REPL lines share the same scan, parse, and evaluation path.
@@ -101,23 +109,23 @@ fn run_source(stage: Stage, source: String, environment: &Environment) -> u8 {
     let scanned = tokenizer(source);
     if !scanned.errors.is_empty() {
         // Token mode also reports the tokens preceding the first scan error.
-        if let Stage::Tokenize = stage {
-            if let Some(end) = scanned.first_error_at {
-                for token in &scanned.tokens[..end] {
-                    eprintln!("{token:#?}");
-                }
+        if let Stage::Tokenize = stage
+            && let Some(end) = scanned.first_error_at
+        {
+            for token in &scanned.tokens[..end] {
+                eprintln!("{token:#?}");
             }
         }
         for error in scanned.errors {
             eprintln!("Error: {error}");
         }
-        return 65;
+        return EXIT_BAD_INPUT;
     }
     if let Stage::Tokenize = stage {
         for token in scanned.tokens {
             println!("{token:#?}");
         }
-        return 0;
+        return EXIT_OK;
     }
 
     // Reject the whole source before printing trees or evaluating expressions.
@@ -127,27 +135,27 @@ fn run_source(stage: Stage, source: String, environment: &Environment) -> u8 {
             for error in errors {
                 eprintln!("{}", error.message);
             }
-            return 65;
+            return EXIT_BAD_INPUT;
         }
     };
-    match stage {
-        Stage::Parse => printer::print(&program, |tree| println!("{tree}")),
-        // the two execution modes differ only in what a bare expression statement does
-        Stage::Run | Stage::Eval => {
-            let output = match stage {
-                Stage::Eval => evaluator::Output::EveryValue,
-                _ => evaluator::Output::PrintOnly,
-            };
-            if let Err(error) =
-                evaluator::evaluate(&program, environment, output, |value| println!("{value}"))
-            {
-                eprintln!("{error}");
-                return 70;
-            }
+    // the two execution modes differ only in what a bare expression statement does
+    let output = match stage {
+        Stage::Parse => {
+            printer::print(&program, |tree| println!("{tree}"));
+            return EXIT_OK;
         }
+        Stage::Eval => evaluator::Output::EveryValue,
+        Stage::Run => evaluator::Output::PrintOnly,
+        // token mode has already returned, before parsing
         Stage::Tokenize => unreachable!(),
+    };
+    if let Err(error) =
+        evaluator::evaluate(&program, environment, output, |value| println!("{value}"))
+    {
+        eprintln!("{error}");
+        return EXIT_RUNTIME_ERROR;
     }
-    0
+    EXIT_OK
 }
 
 fn repl(stage: Stage) {
