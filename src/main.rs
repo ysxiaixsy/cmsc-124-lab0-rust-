@@ -84,7 +84,7 @@ fn run_cli() -> ExitCode {
 
     if let Some(path) = path {
         match fs::read_to_string(&path) {
-            Ok(source) => ExitCode::from(run_source(stage, source, &natives::globals())),
+            Ok(source) => ExitCode::from(run_source(stage, &source, &natives::globals())),
             Err(error) => {
                 eprintln!(
                     "Error: Failed to read '{}': {error}",
@@ -105,7 +105,7 @@ fn usage_error(message: &str) -> ExitCode {
 }
 
 // Files and REPL lines share the same scan, parse, and evaluation path.
-fn run_source(stage: Stage, source: String, environment: &Environment) -> u8 {
+fn run_source(stage: Stage, source: &str, environment: &Environment) -> u8 {
     let scanned = tokenizer(source);
     if !scanned.errors.is_empty() {
         // Token mode also reports the tokens preceding the first scan error.
@@ -173,11 +173,7 @@ fn repl(stage: Stage) {
             Ok(0) => break,
             Ok(_) => {
                 // Trim only the line ending; spaces may belong to a string.
-                run_source(
-                    stage,
-                    line.trim_end_matches(['\r', '\n']).to_string(),
-                    &environment,
-                );
+                run_source(stage, line.trim_end_matches(['\r', '\n']), &environment);
             }
             Err(error) => {
                 eprintln!("Error: Failed to read input: {error}");
