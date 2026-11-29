@@ -370,6 +370,42 @@ This prints `0` until the tank runs dry, then reports `Out of gas (100 steps).` 
 Without the `gas(100);` line the same program prints `0` for about a second on the default
 tank and then stops the same way.
 
+### Receipts
+
+An error message says what went wrong and on which line. A receipt also shows what actually
+happened: the operation that failed with the values it was given, and every motion and `spin`
+the error passed through on its way out. A program asks for receipts itself, with one line:
+
+```
+receipts(5, 40);
+motion split_bill(total, count) {
+  typeshi total / count;
+}
+motion settle() {
+  hold guests = 0;
+  typeshi split_bill(90, guests);
+}
+settle();
+```
+
+```
+[line 3] Runtime error: Division by zero.
+  receipt:
+    90 / 0
+    in split_bill(total = 90, count = 0), called from line 7
+    in settle(), called from line 9
+```
+
+- Off by default. Without a `receipts(...)` call, errors look exactly as they always have, so the run contract and every earlier test are unchanged. It takes effect from the line that calls it, so it belongs at the top. A syntax error never gets a receipt, because nothing ran.
+- `receipts(depth, width)`: `depth` is how many places of the trail to show, innermost first, and `width` is how many characters of each value. `nil` means no limit for either. It can be called again to change the limits.
+- The first line is the operation that failed, with its values: `90 / 0`, `"5" + 1`, `-"text"`, or a call such as `add(1)` or `grab([10], 5)`. Strings keep their quotes, so `"5"` and `5` look different. Errors that aren't an operation, such as an undefined name, have no such line.
+- Then one line per place the error left: `in name(param = value, ...), called from line N` for a motion, showing what the call was given rather than what its parameters held when it failed, and `in spin at line N` for a loop. A loop that runs out of gas shows up here, which says where the steps went.
+- Nothing is cut silently. A long string shows as `"abcdefgh…" (26 characters)`, a big stash as `[0, 1, 2, 3, … 36 more]`, a stash that holds itself as `[...]` at that point, and a trail longer than `depth` ends with `… 2 more`. Deep recursion repeats one place, so the repeats collapse into one line: `in countdown(n = 0), called from line 4 (repeated 49 more times)`.
+- An error with nothing to add says `at the top level, outside any motion or spin`.
+- The receipt goes to standard error, under the error line, like every diagnostic. To keep one, redirect it: `./run shop.trap 2> receipt.txt`.
+- A receipt costs nothing until a program asks for one. After that, each call copies its arguments so the receipt can show them.
+- In the REPL each line is its own program, so `receipts(...)` lasts for that line.
+
 ## Native functions
 
 
