@@ -29,7 +29,11 @@ impl Gas {
     pub fn burn(&mut self) -> Result<(), String> {
         match self.left {
             None => Ok(()),
-            Some(0) => Err(format!("Out of gas ({} steps).", self.size.unwrap_or(0))),
+            Some(0) => {
+                let size = self.size.unwrap_or(0);
+                let unit = if size == 1 { "step" } else { "steps" };
+                Err(format!("Out of gas ({size} {unit})."))
+            }
             Some(left) => {
                 self.left = Some(left - 1);
                 Ok(())
