@@ -55,6 +55,7 @@ Exit codes: `0` when the file is accepted, `65` when it is rejected before runni
 | `motion` | function |
 | `pause` | break |
 | `typeshi` | return |
+| `deal` | a block that happens completely or not at all |
 | `spittin` | print |
 | `nil` | absence of a value |
 | `cap` | boolean false |
@@ -170,13 +171,14 @@ motionDeclaration   → "motion" IDENTIFIER "(" parameters? ")" block
 parameters          → IDENTIFIER ( "," IDENTIFIER )*
 holdDeclaration     → "hold" IDENTIFIER ( "=" expression )? ";"
 lockedDeclaration   → "locked" IDENTIFIER "=" expression ";"
-statement           → block | ongStatement | spinStatement | pauseStatement | returnStatement
-                    | printStatement | expressionStatement
+statement           → block | ongStatement | spinStatement | pauseStatement | dealStatement
+                    | returnStatement | printStatement | expressionStatement
 block               → "{" declaration* "}"
 ongStatement        → "ong" "(" expression ")" statement
                       ( "wait" "(" expression ")" statement )* ( "nah" statement )?
 spinStatement       → "spin" "(" expression ")" statement
 pauseStatement      → "pause" ";"
+dealStatement       → "deal" block ( "nah" block )?
 returnStatement     → "typeshi" expression? ";"
 printStatement      → "spittin" expression ";"
 expressionStatement → expression ";"
@@ -206,6 +208,7 @@ primary    → NUM | DEC | STRING | "nocap" | "cap" | "nil" | IDENTIFIER | "(" e
 - **Calls:** a call is a postfix on any primary, and the rule loops, so a call's result can be called in turn: `f(1)(2)`. Calls bind tighter than unary operators, so `-f(x)` negates the result. An argument is any expression, including an assignment. A call is not an assignment target: `f() = 1;` is rejected with exit `65`.
 - **`typeshi`** takes an optional expression and is only legal inside a motion body. Anywhere else, including a block or a loop at the top level, is a syntax error, so the file is rejected before it runs.
 - **`pause`** is only legal inside a `spin` body, at any depth of blocks and `ong`s within it. A motion body starts with no loops around it, even when the `motion` declaration itself sits inside a `spin`, because a `pause` in the body would run during a call, not during that loop. Anywhere else is the syntax error `Can't use 'pause' outside a spin.`, exit `65`.
+- **`deal`** takes a block, and optionally `nah` and a second block as its fallback. Both must be blocks, because a deal is about a group of changes: `deal x = 2;` is the syntax error `Expect '{' after deal.` and `deal { } nah spittin x;` is `Expect '{' after nah.`, both exit `65`. `nah` here is the same keyword that ends an `ong` chain; after a deal it means "if the deal fell through."
 - **`locked`** declares like `hold`, but the value is required: a locked name can never be assigned later, so one declared without a value would be stuck at `nil`. `locked x;` is the syntax error `Expect '=' after locked name.`, exit `65`.
 - The rules go from loosest-binding (`assignment`) to tightest (`primary`), and each rule only calls the one below it. That is what makes `!` bind tighter than `==`: `!nocap == cap` parses as `(== (! nocap) cap)`.
 - The `( ... )*` loops make every binary operator left-associative: `1 != 2 != 3` parses as `(!= (!= 1.0 2.0) 3.0)`.
@@ -232,7 +235,7 @@ The program root is not printed as a wrapper. The printer visits its statement c
 That is the output for `(1 == 2) != !cap`.
 
 - One line per statement, in prefix form: the operator comes first, then its operands.
-- Statements with a keyword lead with it: `(spittin 1.0)`, `(hold x 1.0)`, and `(hold x)` when there is no initializer. `locked x = 1;` prints as `(locked x 1.0)` and `pause;` as `(pause)`.
+- Statements with a keyword lead with it: `(spittin 1.0)`, `(hold x 1.0)`, and `(hold x)` when there is no initializer. `locked x = 1;` prints as `(locked x 1.0)` and `pause;` as `(pause)`. A deal prints its body and fallback as blocks: `deal { hold x = 1; } nah { spittin 2; }` prints as `(deal (block (hold x 1.0)) (block (spittin 2.0)))`, and `deal {}` as `(deal (block))`.
 - Names print bare, and assignment prints as an operator: `(= x (+ x 1.0))`.
 - A block prints on one line with its statements in order: `{ hold x = 1; spittin x; }` prints as `(block (hold x 1.0) (spittin x))`, and `{}` prints as `(block)`.
 - A motion prints its name, its parameters in their own parentheses, and its body as a block: `motion add(a, b) { typeshi a + b; }` prints as `(motion add (a b) (block (typeshi (+ a b))))`. With no parameters the slot stays, as `()`. A bare `typeshi;` prints as `(typeshi)`.
