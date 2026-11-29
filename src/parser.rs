@@ -125,15 +125,13 @@ impl Parser {
 
     // everything from the name through the `{` that opens the body
     fn motion_header(&mut self) -> Result<(Token, Vec<Token>), ParseError> {
-        self.consume(Tokentypes::Identifier, "Expect motion name.")?;
-        let name = self.previous().clone();
+        let name = self.identifier("Expect motion name.")?;
 
         self.consume(Tokentypes::LeftParen, "Expect '(' after motion name.")?;
         let mut params: Vec<Token> = Vec::new();
         if !self.check(&Tokentypes::RightParen) {
             loop {
-                self.consume(Tokentypes::Identifier, "Expect parameter name.")?;
-                let param = self.previous().clone();
+                let param = self.identifier("Expect parameter name.")?;
                 // a call binds every parameter in one scope, so a repeated name would silently
                 // lose the earlier argument. nothing useful can be meant by it
                 if params.iter().any(|earlier| earlier.lexeme == param.lexeme) {
@@ -171,8 +169,7 @@ impl Parser {
 
     // holdDeclaration -> "hold" IDENTIFIER ( "=" expression )? ";"
     fn hold_declaration(&mut self) -> Result<Stmt, ParseError> {
-        self.consume(Tokentypes::Identifier, "Expect variable name.")?;
-        let name = self.previous().clone();
+        let name = self.identifier("Expect variable name.")?;
 
         let initializer = if self.match_types(&[Tokentypes::Equal]) {
             Some(self.expression()?)
@@ -180,7 +177,7 @@ impl Parser {
             None
         };
 
-        self.consume(Tokentypes::Semicolon, "Expect ';' after variable declaration.")?;
+        self.end_statement("variable declaration")?;
         Ok(Stmt::Hold { name, initializer })
     }
 
@@ -188,13 +185,12 @@ impl Parser {
     // the value is required where hold's is optional: a locked name can never be assigned
     // later, so one declared without a value would be stuck at nil for good
     fn locked_declaration(&mut self) -> Result<Stmt, ParseError> {
-        self.consume(Tokentypes::Identifier, "Expect variable name.")?;
-        let name = self.previous().clone();
+        let name = self.identifier("Expect variable name.")?;
 
         self.consume(Tokentypes::Equal, "Expect '=' after locked name.")?;
         let value = self.expression()?;
 
-        self.consume(Tokentypes::Semicolon, "Expect ';' after variable declaration.")?;
+        self.end_statement("variable declaration")?;
         Ok(Stmt::Locked { name, value })
     }
 
@@ -232,7 +228,7 @@ impl Parser {
         if self.loop_depth == 0 {
             return Err(self.error(&keyword, "Can't use 'pause' outside a spin."));
         }
-        self.consume(Tokentypes::Semicolon, "Expect ';' after pause.")?;
+        self.end_statement("pause")?;
         Ok(Stmt::Pause)
     }
 
@@ -251,7 +247,7 @@ impl Parser {
             Some(self.expression()?)
         };
 
-        self.consume(Tokentypes::Semicolon, "Expect ';' after typeshi value.")?;
+        self.end_statement("typeshi value")?;
         Ok(Stmt::Return(value))
     }
 
@@ -344,14 +340,14 @@ impl Parser {
     // printStatement -> "spittin" expression ";"
     fn print_statement(&mut self) -> Result<Stmt, ParseError> {
         let expr = self.expression()?;
-        self.consume(Tokentypes::Semicolon, "Expect ';' after spittin value.")?;
+        self.end_statement("spittin value")?;
         Ok(Stmt::Print(expr))
     }
 
     // expressionStatement -> expression ";"
     fn expression_statement(&mut self) -> Result<Stmt, ParseError> {
         let expr = self.expression()?;
-        self.consume(Tokentypes::Semicolon, "Expect ';' after expression.")?;
+        self.end_statement("expression")?;
         Ok(Stmt::Expression(expr))
     }
 
@@ -388,113 +384,62 @@ impl Parser {
     // logicOr → logicAnd ( "||" logicAnd )*
     // || sits below && so that a || b && c reads as a || (b && c), the usual reading
     fn logic_or(&mut self) -> Result<Expr, ParseError> {
-        let start = self.depth;
-        let mut expr = self.logic_and()?;
-
-        while self.match_types(&[Tokentypes::Or]) {
-            let operator = self.previous().clone();
-            let right = self.right_operand(start, &operator, Self::logic_and)?;
-            expr = Expr::Logical {
-                left: Box::new(expr),
-                operator,
-                right: Box::new(right),
-            };
-        }
-
-        Ok(expr)
+        self.binary_level(&[Tokentypes::Or], Self::logic_and, logical)
     }
 
     // logicAnd → equality ( "&&" equality )*
     fn logic_and(&mut self) -> Result<Expr, ParseError> {
-        let start = self.depth;
-        let mut expr = self.equality()?;
-
-        while self.match_types(&[Tokentypes::And]) {
-            let operator = self.previous().clone();
-            let right = self.right_operand(start, &operator, Self::equality)?;
-            expr = Expr::Logical {
-                left: Box::new(expr),
-                operator,
-                right: Box::new(right),
-            };
-        }
-
-        Ok(expr)
+        self.binary_level(&[Tokentypes::And], Self::equality, logical)
     }
 
     // equality → comparison ( ( "!=" | "==" ) comparison )*
     fn equality(&mut self) -> Result<Expr, ParseError> {
-        let start = self.depth;
-        let mut expr = self.comparison()?;
-
-        while self.match_types(&[Tokentypes::NotEqual, Tokentypes::EqualEqual]) {
-            let operator = self.previous().clone();
-            let right = self.right_operand(start, &operator, Self::comparison)?;
-            // the tree built so far becomes the left operand, so == and != group from the left
-            expr = Expr::Binary {
-                left: Box::new(expr),
-                operator,
-                right: Box::new(right),
-            };
-        }
-
-        Ok(expr)
+        self.binary_level(
+            &[Tokentypes::NotEqual, Tokentypes::EqualEqual],
+            Self::comparison,
+            binary,
+        )
     }
 
     // comparison → term ( ( ">" | ">=" | "<" | "<=" ) term )*
     fn comparison(&mut self) -> Result<Expr, ParseError> {
-        let start = self.depth;
-        let mut expr = self.term()?;
-
-        while self.match_types(&[
-            Tokentypes::GreaterThan,
-            Tokentypes::GreaterThanEqual,
-            Tokentypes::LessThan,
-            Tokentypes::LessThanEqual,
-        ]) {
-            let operator = self.previous().clone();
-            let right = self.right_operand(start, &operator, Self::term)?;
-            expr = Expr::Binary {
-                left: Box::new(expr),
-                operator,
-                right: Box::new(right),
-            };
-        }
-
-        Ok(expr)
+        self.binary_level(
+            &[
+                Tokentypes::GreaterThan,
+                Tokentypes::GreaterThanEqual,
+                Tokentypes::LessThan,
+                Tokentypes::LessThanEqual,
+            ],
+            Self::term,
+            binary,
+        )
     }
 
     // term → factor ( ( "-" | "+" ) factor )*
     fn term(&mut self) -> Result<Expr, ParseError> {
-        let start = self.depth;
-        let mut expr = self.factor()?;
-
-        while self.match_types(&[Tokentypes::Minus, Tokentypes::Plus]) {
-            let operator = self.previous().clone();
-            let right = self.right_operand(start, &operator, Self::factor)?;
-            expr = Expr::Binary {
-                left: Box::new(expr),
-                operator,
-                right: Box::new(right),
-            };
-        }
-
-        Ok(expr)
+        self.binary_level(&[Tokentypes::Minus, Tokentypes::Plus], Self::factor, binary)
     }
 
     // factor → unary ( ( "/" | "*" ) unary )*
     fn factor(&mut self) -> Result<Expr, ParseError> {
-        let start = self.depth;
-        let mut expr = self.unary()?;
+        self.binary_level(&[Tokentypes::Slash, Tokentypes::Star], Self::unary, binary)
+    }
 
-        while self.match_types(&[Tokentypes::Slash, Tokentypes::Star]) {
+    // every level above unary has the shape operand ( operator operand )*. the tree built so
+    // far becomes the left operand, so each of them groups from the left
+    fn binary_level(
+        &mut self,
+        operators: &[Tokentypes],
+        operand: fn(&mut Self) -> Result<Expr, ParseError>,
+        node: fn(Box<Expr>, Token, Box<Expr>) -> Expr,
+    ) -> Result<Expr, ParseError> {
+        let start = self.depth;
+        let mut expr = operand(self)?;
+
+        while self.match_types(operators) {
             let operator = self.previous().clone();
-            let right = self.right_operand(start, &operator, Self::unary)?;
-            expr = Expr::Binary {
-                left: Box::new(expr),
-                operator,
-                right: Box::new(right),
-            };
+            let right = self.right_operand(start, &operator, operand)?;
+            expr = node(Box::new(expr), operator, Box::new(right));
         }
 
         Ok(expr)
@@ -672,6 +617,17 @@ impl Parser {
         Err(self.error(self.peek(), message))
     }
 
+    // the semicolon that ends a simple statement, named by what it follows
+    fn end_statement(&mut self, after: &str) -> Result<(), ParseError> {
+        self.consume(Tokentypes::Semicolon, &format!("Expect ';' after {after}."))
+    }
+
+    // demands a name and hands back its token
+    fn identifier(&mut self, message: &str) -> Result<Token, ParseError> {
+        self.consume(Tokentypes::Identifier, message)?;
+        Ok(self.previous().clone())
+    }
+
     // skip past the failed statement to the next place a statement can begin: just after a
     // semicolon, or just before a token that starts a statement (`hold`, `locked`, `motion`,
     // `typeshi`, `pause`, `spittin`, `{`) or ends a block (`}`). stopping before `}` is what lets the enclosing
@@ -730,5 +686,23 @@ impl Parser {
         ParseError {
             message: format!("[line {}] Error at {}: {}", token.line, location, message),
         }
+    }
+}
+
+// the node for || and &&, which the evaluator short-circuits
+fn logical(left: Box<Expr>, operator: Token, right: Box<Expr>) -> Expr {
+    Expr::Logical {
+        left,
+        operator,
+        right,
+    }
+}
+
+// the node for every other two-operand operator
+fn binary(left: Box<Expr>, operator: Token, right: Box<Expr>) -> Expr {
+    Expr::Binary {
+        left,
+        operator,
+        right,
     }
 }
