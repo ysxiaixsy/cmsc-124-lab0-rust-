@@ -2,6 +2,7 @@ mod ast;
 mod environment;
 mod error;
 mod evaluator;
+mod gas;
 mod natives;
 mod parser;
 mod printer;

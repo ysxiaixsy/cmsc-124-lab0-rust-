@@ -33,8 +33,13 @@ pub enum Stmt {
         then_branch: Box<Stmt>,
         else_branch: Option<Box<Stmt>>,
     },
-    // spin: re-tests the condition before every pass, so a false condition runs the body zero times
-    Spin { condition: Expr, body: Box<Stmt> },
+    // spin: re-tests the condition before every pass, so a false condition runs the body zero times.
+    // the keyword keeps its token so a loop that runs out of gas can say which loop it was
+    Spin {
+        keyword: Token,
+        condition: Expr,
+        body: Box<Stmt>,
+    },
     // motion: shared rather than owned, because the function value it creates has to outlive
     // this tree. a REPL line's tree is dropped when the line ends; its functions stay callable
     Motion(Rc<FunctionDecl>),

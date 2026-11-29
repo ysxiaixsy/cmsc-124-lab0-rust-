@@ -17,6 +17,14 @@ impl RuntimeError {
             message: message.into(),
         }
     }
+
+    // for a failure that belongs to a line rather than to one token, such as running out of gas
+    pub fn at_line(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            line,
+            message: message.into(),
+        }
+    }
 }
 
 impl fmt::Display for RuntimeError {

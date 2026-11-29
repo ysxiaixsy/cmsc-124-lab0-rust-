@@ -49,6 +49,7 @@ pub fn evaluate(
         emit: &mut emit,
         stack_base: stack_address(),
         runtime: Runtime::new(),
+        line: 1,
     };
     // the parser rejects a typeshi outside a motion, so nothing at the top level can return
     interpreter.execute_all(&program.statements, environment)?;
@@ -69,6 +70,9 @@ struct Interpreter<'a> {
     stack_base: usize,
     // what natives can read and change about the run in progress
     runtime: Runtime,
+    // the line of the last token the walk passed. most statements carry no token of their own,
+    // so this is the line a step is charged to, and the line an empty tank is reported on
+    line: usize,
 }
 
 impl Interpreter<'_> {
@@ -93,6 +97,11 @@ impl Interpreter<'_> {
         statement: &Stmt,
         environment: &Environment,
     ) -> Result<Flow, RuntimeError> {
+        if let Some(line) = statement_line(statement) {
+            self.line = line;
+        }
+        // every statement costs a step, a block and a loop included, before any of it runs
+        self.burn()?;
         match statement {
             // evaluated either way: the value is what gets dropped, never the work
             Stmt::Expression(expr) | Stmt::Print(expr) => {
@@ -151,8 +160,17 @@ impl Interpreter<'_> {
             // condition reads is what eventually stops the loop. a pause in the body stops it
             // as well and goes no further: the spin has ended, so the statement after it runs.
             // a typeshi stops it too, on its way out of the call
-            Stmt::Spin { condition, body } => {
-                while is_truthy(&self.evaluate_expression(condition, environment)?) {
+            Stmt::Spin {
+                keyword,
+                condition,
+                body,
+            } => {
+                // each condition check costs a step too, so even `spin (nocap) {}` runs dry
+                while {
+                    self.line = keyword.line;
+                    self.burn()?;
+                    is_truthy(&self.evaluate_expression(condition, environment)?)
+                } {
                     match self.execute(body, environment)? {
                         Flow::Next => {}
                         Flow::Break => break,
@@ -185,15 +203,20 @@ impl Interpreter<'_> {
                 Literal::Nil => Value::Nil,
             }),
             Expr::Grouping(expr) => self.evaluate_expression(expr, environment),
-            Expr::Variable(name) => environment.get(name),
+            Expr::Variable(name) => {
+                self.line = name.line;
+                environment.get(name)
+            }
             // the right side runs first, and the assignment's own value is what it produces,
             // which is why `spittin x = 1;` and `a = b = 1;` work
             Expr::Assign { name, value } => {
+                self.line = name.line;
                 let value = self.evaluate_expression(value, environment)?;
                 environment.assign(name, value.clone())?;
                 Ok(value)
             }
             Expr::Unary { operator, right } => {
+                self.line = operator.line;
                 let right = self.evaluate_expression(right, environment)?;
                 match operator.token_type {
                     Tokentypes::Minus => match right {
@@ -214,6 +237,7 @@ impl Interpreter<'_> {
                 operator,
                 right,
             } => {
+                self.line = operator.line;
                 let left = self.evaluate_expression(left, environment)?;
                 let settled = match operator.token_type {
                     Tokentypes::Or => is_truthy(&left),
@@ -239,6 +263,9 @@ impl Interpreter<'_> {
                     .iter()
                     .map(|argument| self.evaluate_expression(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
+                // a call costs a step whatever it calls, so a loop of native calls burns gas too
+                self.line = paren.line;
+                self.burn()?;
                 match callee {
                     Value::Function(function) => self.call(&function, values, paren),
                     // a native runs in the host, so there is no scope to make and no body to
@@ -258,11 +285,20 @@ impl Interpreter<'_> {
                 right,
             } => {
                 // evaluate in source order and propagate the first operand error
+                self.line = operator.line;
                 let left = self.evaluate_expression(left, environment)?;
                 let right = self.evaluate_expression(right, environment)?;
                 binary(operator, left, right)
             }
         }
+    }
+
+    // one step from the tank. running dry is a runtime error on the line the walk had reached
+    fn burn(&mut self) -> Result<(), RuntimeError> {
+        self.runtime
+            .gas
+            .burn()
+            .map_err(|message| RuntimeError::at_line(self.line, message))
     }
 
     // a missing initializer or typeshi value is nil
@@ -303,6 +339,17 @@ impl Interpreter<'_> {
             Flow::Return(value) => Ok(value),
             Flow::Next | Flow::Break => Ok(Value::Nil),
         }
+    }
+}
+
+// the line a statement's own token is on, when it has one. the rest are charged to the line
+// the walk last passed
+fn statement_line(statement: &Stmt) -> Option<usize> {
+    match statement {
+        Stmt::Hold { name, .. } | Stmt::Locked { name, .. } => Some(name.line),
+        Stmt::Motion(declaration) => Some(declaration.name.line),
+        Stmt::Spin { keyword, .. } => Some(keyword.line),
+        _ => None,
     }
 }
 

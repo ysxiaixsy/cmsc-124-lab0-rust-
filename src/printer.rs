@@ -60,7 +60,9 @@ fn print_statement(statement: &Stmt) -> String {
             text.push(')');
             text
         }
-        Stmt::Spin { condition, body } => format!(
+        Stmt::Spin {
+            condition, body, ..
+        } => format!(
             "(spin {} {})",
             print_expression(condition),
             print_statement(body)

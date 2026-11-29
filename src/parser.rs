@@ -280,6 +280,7 @@ impl Parser {
 
     // spinStatement -> "spin" "(" expression ")" statement
     fn spin_statement(&mut self) -> Result<Stmt, ParseError> {
+        let keyword = self.previous().clone();
         let condition = self.parenthesized_condition("spin")?;
         // the count comes back down before the error is looked at, so a broken body can't
         // leave the rest of the file believing it is still inside a spin
@@ -287,6 +288,7 @@ impl Parser {
         let body = self.statement();
         self.loop_depth -= 1;
         Ok(Stmt::Spin {
+            keyword,
             condition,
             body: Box::new(body?),
         })
