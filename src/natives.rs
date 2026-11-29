@@ -4,58 +4,29 @@ use std::rc::Rc;
 use crate::environment::Environment;
 use crate::value::{Native, Stash, Value};
 
+// a native's name in the language is the name of the Rust function that runs it
+macro_rules! native {
+    ($run:ident, $arity:expr) => {
+        Native {
+            name: stringify!($run),
+            arity: $arity,
+            run: $run,
+        }
+    };
+}
+
 // every native function the language has. adding one is a function below and a line here
 const NATIVES: &[Native] = &[
-    Native {
-        name: "spill",
-        arity: 0,
-        run: spill,
-    },
-    Native {
-        name: "digits",
-        arity: 1,
-        run: digits,
-    },
-    Native {
-        name: "sayit",
-        arity: 1,
-        run: sayit,
-    },
-    Native {
-        name: "size",
-        arity: 1,
-        run: size,
-    },
-    Native {
-        name: "slice",
-        arity: 3,
-        run: slice,
-    },
-    Native {
-        name: "has",
-        arity: 2,
-        run: has,
-    },
-    Native {
-        name: "stash",
-        arity: 0,
-        run: stash,
-    },
-    Native {
-        name: "stack",
-        arity: 2,
-        run: stack,
-    },
-    Native {
-        name: "grab",
-        arity: 2,
-        run: grab,
-    },
-    Native {
-        name: "put",
-        arity: 3,
-        run: put,
-    },
+    native!(spill, 0),
+    native!(digits, 1),
+    native!(sayit, 1),
+    native!(size, 1),
+    native!(slice, 3),
+    native!(has, 2),
+    native!(stash, 0),
+    native!(stack, 2),
+    native!(grab, 2),
+    native!(put, 3),
 ];
 
 // the global scope a program starts in: empty except for the natives, which are bound before
