@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::evaluator::RuntimeError;
+use crate::error::RuntimeError;
 use crate::tokens::Token;
 use crate::value::Value;
 
@@ -62,7 +62,7 @@ impl Environment {
         let mut scope = self.0.borrow_mut();
         if scope.locked.contains(&name.lexeme) {
             let message = format!("Can't redeclare locked '{}'.", name.lexeme);
-            return Err(RuntimeError::new(name, &message));
+            return Err(RuntimeError::new(name, message));
         }
         scope.values.insert(name.lexeme.clone(), value);
         if locked {
@@ -73,20 +73,13 @@ impl Environment {
 
     // innermost scope first, then outward; the first match wins and hides any outer one
     pub fn get(&self, name: &Token) -> Result<Value, RuntimeError> {
-        let mut environment = self.clone();
-        loop {
-            let enclosing = {
-                let scope = environment.0.borrow();
-                if let Some(value) = scope.values.get(&name.lexeme) {
-                    return Ok(value.clone());
-                }
-                scope.enclosing.clone()
-            };
-            match enclosing {
-                Some(outer) => environment = outer,
-                None => return Err(undefined_variable(name)),
-            }
-        }
+        let environment = self.resolve(name)?;
+        let scope = environment.0.borrow();
+        scope
+            .values
+            .get(&name.lexeme)
+            .cloned()
+            .ok_or_else(|| undefined_variable(name))
     }
 
     // assignment searches the same way, and only updates. it must never fall back to creating a
@@ -94,20 +87,29 @@ impl Environment {
     // binding it finds is the one the name means here, so if that one is locked the assignment
     // is refused, rather than carrying on outward to some other binding of the same name
     pub fn assign(&self, name: &Token, value: Value) -> Result<(), RuntimeError> {
+        let environment = self.resolve(name)?;
+        let mut scope = environment.0.borrow_mut();
+        if scope.locked.contains(&name.lexeme) {
+            let message = format!("Can't assign to locked '{}'.", name.lexeme);
+            return Err(RuntimeError::new(name, message));
+        }
+        match scope.values.get_mut(&name.lexeme) {
+            Some(slot) => *slot = value,
+            None => return Err(undefined_variable(name)),
+        }
+        Ok(())
+    }
+
+    // the innermost scope that binds this name. get and assign both start here, so they agree
+    // on which binding a name means. a locked name is always bound in its own scope too, so
+    // the lock is found in the scope this returns
+    fn resolve(&self, name: &Token) -> Result<Environment, RuntimeError> {
         let mut environment = self.clone();
         loop {
-            let enclosing = {
-                let mut scope = environment.0.borrow_mut();
-                if scope.locked.contains(&name.lexeme) {
-                    let message = format!("Can't assign to locked '{}'.", name.lexeme);
-                    return Err(RuntimeError::new(name, &message));
-                }
-                if let Some(slot) = scope.values.get_mut(&name.lexeme) {
-                    *slot = value;
-                    return Ok(());
-                }
-                scope.enclosing.clone()
-            };
+            if environment.0.borrow().values.contains_key(&name.lexeme) {
+                return Ok(environment);
+            }
+            let enclosing = environment.0.borrow().enclosing.clone();
             match enclosing {
                 Some(outer) => environment = outer,
                 None => return Err(undefined_variable(name)),
@@ -118,5 +120,5 @@ impl Environment {
 
 // reading and assigning fail the same way, so their diagnostics cannot drift apart
 fn undefined_variable(name: &Token) -> RuntimeError {
-    RuntimeError::new(name, &format!("Undefined variable '{}'.", name.lexeme))
+    RuntimeError::new(name, format!("Undefined variable '{}'.", name.lexeme))
 }

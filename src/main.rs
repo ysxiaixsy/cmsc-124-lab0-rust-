@@ -1,5 +1,6 @@
 mod ast;
 mod environment;
+mod error;
 mod evaluator;
 mod natives;
 mod parser;

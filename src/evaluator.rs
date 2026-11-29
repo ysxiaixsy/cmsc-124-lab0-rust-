@@ -1,8 +1,8 @@
-use std::fmt;
 use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Program, Stmt};
 use crate::environment::Environment;
+use crate::error::RuntimeError;
 use crate::tokens::{Token, Tokentypes};
 use crate::value::{Function, Value};
 
@@ -11,29 +11,6 @@ use crate::value::{Function, Value};
 // overflow it and abort the process. the quarter held back is for the last call's own body,
 // which the parser has already limited to MAX_NESTING levels
 const CALL_STACK_BYTES: usize = crate::STACK_BYTES / 4 * 3;
-
-#[derive(Debug, Clone)]
-pub struct RuntimeError {
-    pub line: usize,
-    pub message: String,
-}
-
-impl RuntimeError {
-    pub fn new(token: &Token, message: &str) -> Self {
-        Self {
-            line: token.line,
-            message: message.to_string(),
-        }
-    }
-}
-
-impl fmt::Display for RuntimeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[line {}] Runtime error: {}", self.line, self.message)
-    }
-}
-
-impl std::error::Error for RuntimeError {}
 
 // what a bare expression statement does with its value. a `spittin` statement always emits;
 // this only decides whether an expression statement does too, which is the single difference
@@ -264,8 +241,7 @@ impl Interpreter<'_> {
                     // walk. its count is checked first, the same as a motion's
                     Value::Native(native) => {
                         check_arity(paren, native.arity, values.len())?;
-                        (native.run)(&values)
-                            .map_err(|message| RuntimeError::new(paren, &message))
+                        (native.run)(&values).map_err(|message| RuntimeError::new(paren, message))
                     }
                     _ => Err(RuntimeError::new(paren, "Can only call motions.")),
                 }
@@ -335,8 +311,10 @@ fn check_arity(paren: &Token, expected: usize, got: usize) -> Result<(), Runtime
     if expected == got {
         return Ok(());
     }
-    let message = format!("Expected {expected} arguments but got {got}.");
-    Err(RuntimeError::new(paren, &message))
+    Err(RuntimeError::new(
+        paren,
+        format!("Expected {expected} arguments but got {got}."),
+    ))
 }
 
 // apply a binary operator to operands that have already been evaluated
