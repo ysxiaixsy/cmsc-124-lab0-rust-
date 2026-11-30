@@ -50,7 +50,9 @@ pub enum Stop {
     Call {
         name: String,
         params: Vec<String>,
-        arguments: Vec<Value>,
+        // None when receipts were turned on inside this call, after its arguments were
+        // already bound: the motion is still listed, and the receipt says they weren't kept
+        arguments: Option<Vec<Value>>,
         line: usize,
     },
     // a spin the error broke out of

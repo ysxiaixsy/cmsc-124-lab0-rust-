@@ -232,7 +232,7 @@ impl Parser {
             return Err(self.error(&keyword, "Can't use 'pause' outside a spin."));
         }
         self.end_statement("pause")?;
-        Ok(Stmt::Pause)
+        Ok(Stmt::Pause { line: keyword.line })
     }
 
     // returnStatement -> "typeshi" expression? ";"
@@ -251,7 +251,10 @@ impl Parser {
         };
 
         self.end_statement("typeshi value")?;
-        Ok(Stmt::Return(value))
+        Ok(Stmt::Return {
+            value,
+            line: keyword.line,
+        })
     }
 
     // ongStatement -> "ong" "(" expression ")" statement
@@ -262,6 +265,8 @@ impl Parser {
     // rather than a chain. that also gives the dangling-else answer for free, because the
     // innermost unfinished ong is the call that is holding the parser when `nah` turns up
     fn ong_statement(&mut self) -> Result<Stmt, ParseError> {
+        // the ong or wait that was just consumed
+        let line = self.previous().line;
         let condition = self.parenthesized_condition("ong")?;
         let then_branch = Box::new(self.statement()?);
 
@@ -275,6 +280,7 @@ impl Parser {
         };
 
         Ok(Stmt::Ong {
+            line,
             condition,
             then_branch,
             else_branch,
@@ -332,7 +338,11 @@ impl Parser {
     }
 
     fn block(&mut self) -> Result<Stmt, ParseError> {
-        Ok(Stmt::Block(self.block_statements()?))
+        let line = self.previous().line;
+        Ok(Stmt::Block {
+            statements: self.block_statements()?,
+            line,
+        })
     }
 
     // the declarations between a `{` that was just consumed and its `}`. a motion body is
@@ -364,16 +374,18 @@ impl Parser {
 
     // printStatement -> "spittin" expression ";"
     fn print_statement(&mut self) -> Result<Stmt, ParseError> {
+        let line = self.previous().line;
         let expr = self.expression()?;
         self.end_statement("spittin value")?;
-        Ok(Stmt::Print(expr))
+        Ok(Stmt::Print { expr, line })
     }
 
     // expressionStatement -> expression ";"
     fn expression_statement(&mut self) -> Result<Stmt, ParseError> {
+        let line = self.peek().line;
         let expr = self.expression()?;
         self.end_statement("expression")?;
-        Ok(Stmt::Expression(expr))
+        Ok(Stmt::Expression { expr, line })
     }
 
     // ----- grammar rules, loosest-binding first -----

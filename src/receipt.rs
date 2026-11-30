@@ -110,12 +110,18 @@ fn stop_line(stop: &Stop, width: Option<usize>) -> String {
             arguments,
             line,
         } => {
-            let given: Vec<String> = params
-                .iter()
-                .zip(arguments)
-                .map(|(param, argument)| format!("{param} = {}", preview(argument, width)))
-                .collect();
-            format!("in {name}({}), called from line {line}", given.join(", "))
+            let given = match arguments {
+                Some(arguments) => params
+                    .iter()
+                    .zip(arguments)
+                    .map(|(param, argument)| format!("{param} = {}", preview(argument, width)))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                // receipts were turned on inside this call, after its arguments were bound
+                None if !params.is_empty() => "arguments not kept".to_string(),
+                None => String::new(),
+            };
+            format!("in {name}({given}), called from line {line}")
         }
         Stop::Spin { line } => format!("in spin at line {line}"),
         Stop::Deal { line } => format!("in deal at line {line}, run back"),

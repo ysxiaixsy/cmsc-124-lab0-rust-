@@ -78,8 +78,8 @@ struct Interpreter<'a> {
     stack_base: usize,
     // what natives can read and change about the run in progress
     runtime: Runtime,
-    // the line of the last token the walk passed. most statements carry no token of their own,
-    // so this is the line a step is charged to, and the line an empty tank is reported on
+    // the line the step being charged belongs to: the statement being run, the spin whose
+    // condition is being checked, or the call being made. an empty tank is reported here
     line: usize,
 }
 
@@ -105,16 +105,15 @@ impl Interpreter<'_> {
         statement: &Stmt,
         environment: &Environment,
     ) -> Result<Flow, RuntimeError> {
-        if let Some(line) = statement_line(statement) {
-            self.line = line;
-        }
+        self.line = statement_line(statement);
         // every statement costs a step, a block and a loop included, before any of it runs
         self.burn()?;
         match statement {
             // evaluated either way: the value is what gets dropped, never the work
-            Stmt::Expression(expr) | Stmt::Print(expr) => {
+            Stmt::Expression { expr, .. } | Stmt::Print { expr, .. } => {
                 let value = self.evaluate_expression(expr, environment)?;
-                if matches!(statement, Stmt::Print(_)) || matches!(self.output, Output::EveryValue)
+                if matches!(statement, Stmt::Print { .. })
+                    || matches!(self.output, Output::EveryValue)
                 {
                     (self.emit)(value);
                 }
@@ -146,17 +145,18 @@ impl Interpreter<'_> {
                     false,
                 )?;
             }
-            Stmt::Return(value) => {
+            Stmt::Return { value, .. } => {
                 let value = self.evaluate_optional(value.as_ref(), environment)?;
                 return Ok(Flow::Return(value));
             }
-            Stmt::Pause => return Ok(Flow::Break),
+            Stmt::Pause { .. } => return Ok(Flow::Break),
             // only the chosen branch is executed. the other one is never walked, so a runtime
             // error sitting in it cannot fire
             Stmt::Ong {
                 condition,
                 then_branch,
                 else_branch,
+                ..
             } => {
                 if is_truthy(&self.evaluate_expression(condition, environment)?) {
                     return self.execute(then_branch, environment);
@@ -213,7 +213,7 @@ impl Interpreter<'_> {
             // the block's scope is released when this arm ends, however it ends, unless a
             // function declared inside it is still holding on. the enclosing scope was never
             // replaced, so there is nothing to restore after an error
-            Stmt::Block(statements) => {
+            Stmt::Block { statements, .. } => {
                 return self.execute_all(statements, &environment.child());
             }
         }
@@ -257,20 +257,15 @@ impl Interpreter<'_> {
                 Literal::Nil => Value::Nil,
             }),
             Expr::Grouping(expr) => self.evaluate_expression(expr, environment),
-            Expr::Variable(name) => {
-                self.line = name.line;
-                environment.get(name)
-            }
+            Expr::Variable(name) => environment.get(name),
             // the right side runs first, and the assignment's own value is what it produces,
             // which is why `spittin x = 1;` and `a = b = 1;` work
             Expr::Assign { name, value } => {
-                self.line = name.line;
                 let value = self.evaluate_expression(value, environment)?;
                 environment.assign(name, value.clone())?;
                 Ok(value)
             }
             Expr::Unary { operator, right } => {
-                self.line = operator.line;
                 let right = self.evaluate_expression(right, environment)?;
                 match operator.token_type {
                     Tokentypes::Minus => match right {
@@ -295,7 +290,6 @@ impl Interpreter<'_> {
                 operator,
                 right,
             } => {
-                self.line = operator.line;
                 let left = self.evaluate_expression(left, environment)?;
                 let settled = match operator.token_type {
                     Tokentypes::Or => is_truthy(&left),
@@ -359,7 +353,6 @@ impl Interpreter<'_> {
                 right,
             } => {
                 // evaluate in source order and propagate the first operand error
-                self.line = operator.line;
                 let left = self.evaluate_expression(left, environment)?;
                 let right = self.evaluate_expression(right, environment)?;
                 binary(operator, left, right)
@@ -421,7 +414,9 @@ impl Interpreter<'_> {
             Ok(Flow::Return(value)) => Ok(value),
             Ok(Flow::Next | Flow::Break) => Ok(Value::Nil),
             Err(mut error) => {
-                if let Some(arguments) = given {
+                // the check is made again here, not just at the start of the call: a motion
+                // that turned receipts on partway through is still a place the error left
+                if self.runtime.receipts.is_some() {
                     error.trail.push(Stop::Call {
                         name: declaration.name.lexeme.clone(),
                         params: declaration
@@ -429,7 +424,7 @@ impl Interpreter<'_> {
                             .iter()
                             .map(|p| p.lexeme.clone())
                             .collect(),
-                        arguments,
+                        arguments: given,
                         line: paren.line,
                     });
                 }
@@ -439,14 +434,19 @@ impl Interpreter<'_> {
     }
 }
 
-// the line a statement's own token is on, when it has one. the rest are charged to the line
-// the walk last passed
-fn statement_line(statement: &Stmt) -> Option<usize> {
+// the line a statement starts on: its own token's when it has one, otherwise the line the
+// parser recorded for it
+fn statement_line(statement: &Stmt) -> usize {
     match statement {
-        Stmt::Hold { name, .. } | Stmt::Locked { name, .. } => Some(name.line),
-        Stmt::Motion(declaration) => Some(declaration.name.line),
-        Stmt::Spin { keyword, .. } | Stmt::Deal { keyword, .. } => Some(keyword.line),
-        _ => None,
+        Stmt::Expression { line, .. }
+        | Stmt::Print { line, .. }
+        | Stmt::Block { line, .. }
+        | Stmt::Ong { line, .. }
+        | Stmt::Return { line, .. }
+        | Stmt::Pause { line } => *line,
+        Stmt::Hold { name, .. } | Stmt::Locked { name, .. } => name.line,
+        Stmt::Motion(declaration) => declaration.name.line,
+        Stmt::Spin { keyword, .. } | Stmt::Deal { keyword, .. } => keyword.line,
     }
 }
 
