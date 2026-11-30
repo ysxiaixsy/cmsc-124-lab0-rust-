@@ -387,7 +387,9 @@ impl Interpreter<'_> {
             Ok(Flow::Return(value)) => Ok(value),
             Ok(Flow::Next | Flow::Break) => Ok(Value::Nil),
             Err(mut error) => {
-                if let Some(arguments) = given {
+                // the check is made again here, not just at the start of the call: a motion
+                // that turned receipts on partway through is still a place the error left
+                if self.runtime.receipts.is_some() {
                     error.trail.push(Stop::Call {
                         name: declaration.name.lexeme.clone(),
                         params: declaration
@@ -395,7 +397,7 @@ impl Interpreter<'_> {
                             .iter()
                             .map(|p| p.lexeme.clone())
                             .collect(),
-                        arguments,
+                        arguments: given,
                         line: paren.line,
                     });
                 }
