@@ -401,6 +401,7 @@ settle();
 - The first line is the operation that failed, with its values: `90 / 0`, `"5" + 1`, `-"text"`, or a call such as `add(1)` or `grab([10], 5)`. Strings keep their quotes, so `"5"` and `5` look different. Errors that aren't an operation, such as an undefined name, have no such line.
 - Then one line per place the error left: `in name(param = value, ...), called from line N` for a motion, showing what the call was given rather than what its parameters held when it failed, and `in spin at line N` for a loop. A loop that runs out of gas shows up here, which says where the steps went.
 - Nothing is cut silently. A long string shows as `"abcdefgh…" (26 characters)`, a big stash as `[0, 1, 2, 3, … 36 more]`, a stash that holds itself as `[...]` at that point, and a trail longer than `depth` ends with `… 2 more`. Deep recursion repeats one place, so the repeats collapse into one line: `in countdown(n = 0), called from line 4 (repeated 49 more times)`.
+- A motion that was already running when `receipts(...)` was called is still listed. Its arguments were bound before receipts started, so they weren't kept, and the line says so: `in outer(arguments not kept), called from line 8`.
 - An error with nothing to add says `at the top level, outside any motion or spin`.
 - The receipt goes to standard error, under the error line, like every diagnostic. To keep one, redirect it: `./run shop.trap 2> receipt.txt`.
 - A receipt costs nothing until a program asks for one. After that, each call copies its arguments so the receipt can show them.
