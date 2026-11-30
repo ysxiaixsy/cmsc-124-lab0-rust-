@@ -187,7 +187,9 @@ impl Interpreter<'_> {
             // before it runs; if it fails, the copies go back, so not even half of it stays
             // done. with a fallback, that runs instead and the program carries on. without
             // one, the error carries on too, after the program is back as it was. a typeshi or
-            // pause inside it is a success, and passes up like any other
+            // pause inside it is a success, and passes up like any other. running out of gas is
+            // put back like any failure but never caught: the fallback doesn't run, and the
+            // error carries on, so a program that ran dry can't end as if it had finished
             Stmt::Deal {
                 keyword,
                 body,
@@ -199,8 +201,10 @@ impl Interpreter<'_> {
                     Err(mut error) => {
                         snapshot.restore();
                         match fallback {
-                            Some(fallback) => self.execute_all(fallback, &environment.child()),
-                            None => {
+                            Some(fallback) if !error.fatal => {
+                                self.execute_all(fallback, &environment.child())
+                            }
+                            _ => {
                                 if self.runtime.receipts.is_some() {
                                     error.trail.push(Stop::Deal { line: keyword.line });
                                 }
@@ -365,7 +369,7 @@ impl Interpreter<'_> {
         self.runtime
             .gas
             .burn()
-            .map_err(|message| RuntimeError::at_line(self.line, message))
+            .map_err(|message| RuntimeError::at_line(self.line, message).fatal())
     }
 
     // a missing initializer or typeshi value is nil
