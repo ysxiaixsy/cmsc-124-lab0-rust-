@@ -314,9 +314,6 @@ impl Parser {
         Ok(condition)
     }
 
-    // block -> "{" declaration* "}"
-    // a block is a statement, so it nests anywhere a statement can, and its closing brace
-    // ends it: no semicolon follows
     // dealStatement -> "deal" block ( "nah" block )?
     // both parts must be blocks: a deal is about a group of changes, and braces make plain
     // where the group starts and ends
@@ -337,6 +334,9 @@ impl Parser {
         })
     }
 
+    // block -> "{" declaration* "}"
+    // a block is a statement, so it nests anywhere a statement can, and its closing brace
+    // ends it: no semicolon follows
     fn block(&mut self) -> Result<Stmt, ParseError> {
         let line = self.previous().line;
         Ok(Stmt::Block {
