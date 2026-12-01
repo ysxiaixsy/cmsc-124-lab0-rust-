@@ -917,10 +917,84 @@ guest
 `next` keeps `count` alive after `make_counter` returns, and `&&` and `||` hand back one of
 their operands rather than a boolean.
 
-Longer programs live in `examples/`: `scopes.trap` covers nested blocks and shadowing,
-`control_flow.trap` covers `ong`, `wait`, `nah`, and `spin`, and `functions.trap` covers
-`motion`, `typeshi`, recursion, closures, and the logical operators. Each file lists its
-expected output at the top.
+### The showcase: `examples/hustle.trap`
+
+One day at a sneaker stall, run from a file of orders. Each line is `restock <item> <count>`,
+`sell <item> <count>`, or `close`. The stall keeps its books in stashes, refuses anything it
+can't honestly do and says why, runs every sale as a `deal` so a sale that breaks halfway leaves
+no trace, and ends with the day's take, the best seller, what's left, and how much gas the day
+cost. Run it from the repository root, feeding it the orders file:
+
+```
+./run examples/hustle.trap < examples/orders.txt
+```
+
+`examples/orders.txt`:
+
+```
+restock drip 10
+restock fits 4
+sell drip 3
+sell fits 2
+sell drip 9
+sell ice 1
+sell fits two
+restock chains 5
+sell chains 2
+sell drip 1.5
+restock kicks 2
+sell kicks 1
+sell kicks 12
+sell drip 4
+refund drip 1
+close
+sell kicks 1
+```
+
+Output:
+
+```
+the plug is open
+restocked 10 drip (10 in stock)
+restocked 4 fits (4 in stock)
+sold 3 drip for 450
+sold 2 fits for 240
+refused: only 7 drip left, asked for 9
+refused: we don't sell ice
+refused: two isn't a number
+new item: chains, no price yet
+restocked 5 chains (5 in stock)
+fell through, nothing changed: sell chains 2
+refused: whole numbers only, not 1.5
+restocked 2 kicks (2 in stock)
+sold 1 kicks for 300
+refused: max 10 per order
+sold 4 drip for 600
+refused: we don't do refund here
+closing up early
+---
+take: 1590
+best seller: drip (7 sold)
+stock left: drip 3, fits 2, kicks 1, chains 5
+orders refused: 6
+gas spent: 3147 steps
+```
+
+A few lines to notice. `sell chains 2` falls through: chains were restocked without a price, so
+working out the bill fails partway, and the deal puts the stock back, which is why the day ends
+with all 5 chains. `close` ends the day with `pause`, so the order after it is never read. The
+take, `1590`, is the four sales that went through, rung up on a till that is a closure. The
+program uses `spill`, `digits`, `sayit`, `size`, `slice`, `has`, the stash natives, `locked`,
+`pause`, `deal`, motions, a closure, and `gas_left`. It needs input, so it is run by hand rather
+than by the test harness, which can't supply any; the expected output is also at the top of the
+file.
+
+### The other examples
+
+`scopes.trap` covers nested blocks and shadowing, `control_flow.trap` covers `ong`, `wait`,
+`nah`, and `spin`, and `functions.trap` covers `motion`, `typeshi`, recursion, closures, and the
+logical operators. They are feature demos rather than programs with a point. Each lists its
+expected output at the top, and runs with `./run examples/<name>.trap`.
 
 ## Design rationale
 
