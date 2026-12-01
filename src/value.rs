@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::ast::FunctionDecl;
 use crate::environment::Environment;
+use crate::runtime::Runtime;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -58,7 +59,7 @@ pub struct Native {
     pub name: &'static str,
     pub arity: usize,
     // a failure comes back as a message; the evaluator adds the line of the call
-    pub run: fn(&[Value]) -> Result<Value, String>,
+    pub run: fn(&mut Runtime, &[Value]) -> Result<Value, String>,
 }
 
 // every native has its own name, so the name is its identity

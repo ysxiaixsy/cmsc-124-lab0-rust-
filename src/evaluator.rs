@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::ast::{Expr, Literal, Program, Stmt};
 use crate::environment::Environment;
 use crate::error::RuntimeError;
+use crate::runtime::Runtime;
 use crate::tokens::{Token, Tokentypes};
 use crate::value::{Function, Value};
 
@@ -47,6 +48,8 @@ pub fn evaluate(
         output,
         emit: &mut emit,
         stack_base: stack_address(),
+        runtime: Runtime::new(),
+        line: 1,
     };
     // the parser rejects a typeshi outside a motion, so nothing at the top level can return
     interpreter.execute_all(&program.statements, environment)?;
@@ -65,6 +68,11 @@ struct Interpreter<'a> {
     emit: &'a mut dyn FnMut(Value),
     // where the host stack stood when the run began. calls measure their depth from here
     stack_base: usize,
+    // what natives can read and change about the run in progress
+    runtime: Runtime,
+    // the line the step being charged belongs to: the statement being run, the spin whose
+    // condition is being checked, or the call being made. an empty tank is reported here
+    line: usize,
 }
 
 impl Interpreter<'_> {
@@ -89,11 +97,15 @@ impl Interpreter<'_> {
         statement: &Stmt,
         environment: &Environment,
     ) -> Result<Flow, RuntimeError> {
+        self.line = statement_line(statement);
+        // every statement costs a step, a block and a loop included, before any of it runs
+        self.burn()?;
         match statement {
             // evaluated either way: the value is what gets dropped, never the work
-            Stmt::Expression(expr) | Stmt::Print(expr) => {
+            Stmt::Expression { expr, .. } | Stmt::Print { expr, .. } => {
                 let value = self.evaluate_expression(expr, environment)?;
-                if matches!(statement, Stmt::Print(_)) || matches!(self.output, Output::EveryValue)
+                if matches!(statement, Stmt::Print { .. })
+                    || matches!(self.output, Output::EveryValue)
                 {
                     (self.emit)(value);
                 }
@@ -125,17 +137,18 @@ impl Interpreter<'_> {
                     false,
                 )?;
             }
-            Stmt::Return(value) => {
+            Stmt::Return { value, .. } => {
                 let value = self.evaluate_optional(value.as_ref(), environment)?;
                 return Ok(Flow::Return(value));
             }
-            Stmt::Pause => return Ok(Flow::Break),
+            Stmt::Pause { .. } => return Ok(Flow::Break),
             // only the chosen branch is executed. the other one is never walked, so a runtime
             // error sitting in it cannot fire
             Stmt::Ong {
                 condition,
                 then_branch,
                 else_branch,
+                ..
             } => {
                 if is_truthy(&self.evaluate_expression(condition, environment)?) {
                     return self.execute(then_branch, environment);
@@ -147,8 +160,17 @@ impl Interpreter<'_> {
             // condition reads is what eventually stops the loop. a pause in the body stops it
             // as well and goes no further: the spin has ended, so the statement after it runs.
             // a typeshi stops it too, on its way out of the call
-            Stmt::Spin { condition, body } => {
-                while is_truthy(&self.evaluate_expression(condition, environment)?) {
+            Stmt::Spin {
+                keyword,
+                condition,
+                body,
+            } => {
+                // each condition check costs a step too, so even `spin (nocap) {}` runs dry
+                while {
+                    self.line = keyword.line;
+                    self.burn()?;
+                    is_truthy(&self.evaluate_expression(condition, environment)?)
+                } {
                     match self.execute(body, environment)? {
                         Flow::Next => {}
                         Flow::Break => break,
@@ -159,7 +181,7 @@ impl Interpreter<'_> {
             // the block's scope is released when this arm ends, however it ends, unless a
             // function declared inside it is still holding on. the enclosing scope was never
             // replaced, so there is nothing to restore after an error
-            Stmt::Block(statements) => {
+            Stmt::Block { statements, .. } => {
                 return self.execute_all(statements, &environment.child());
             }
         }
@@ -235,13 +257,18 @@ impl Interpreter<'_> {
                     .iter()
                     .map(|argument| self.evaluate_expression(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
+                // a call costs a step whatever it calls, so a loop of native calls burns gas too
+                self.line = paren.line;
+                self.burn()?;
                 match callee {
                     Value::Function(function) => self.call(&function, values, paren),
                     // a native runs in the host, so there is no scope to make and no body to
                     // walk. its count is checked first, the same as a motion's
                     Value::Native(native) => {
                         check_arity(paren, native.arity, values.len())?;
-                        (native.run)(&values).map_err(|message| RuntimeError::new(paren, message))
+                        self.runtime.line = paren.line;
+                        (native.run)(&mut self.runtime, &values)
+                            .map_err(|message| RuntimeError::new(paren, message))
                     }
                     _ => Err(RuntimeError::new(paren, "Can only call motions.")),
                 }
@@ -257,6 +284,14 @@ impl Interpreter<'_> {
                 binary(operator, left, right)
             }
         }
+    }
+
+    // one step from the tank. running dry is a runtime error on the line the walk had reached
+    fn burn(&mut self) -> Result<(), RuntimeError> {
+        self.runtime
+            .gas
+            .burn()
+            .map_err(|message| RuntimeError::at_line(self.line, message))
     }
 
     // a missing initializer or typeshi value is nil
@@ -297,6 +332,22 @@ impl Interpreter<'_> {
             Flow::Return(value) => Ok(value),
             Flow::Next | Flow::Break => Ok(Value::Nil),
         }
+    }
+}
+
+// the line a statement starts on: its own token's when it has one, otherwise the line the
+// parser recorded for it
+fn statement_line(statement: &Stmt) -> usize {
+    match statement {
+        Stmt::Expression { line, .. }
+        | Stmt::Print { line, .. }
+        | Stmt::Block { line, .. }
+        | Stmt::Ong { line, .. }
+        | Stmt::Return { line, .. }
+        | Stmt::Pause { line } => *line,
+        Stmt::Hold { name, .. } | Stmt::Locked { name, .. } => name.line,
+        Stmt::Motion(declaration) => declaration.name.line,
+        Stmt::Spin { keyword, .. } => keyword.line,
     }
 }
 

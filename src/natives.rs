@@ -2,6 +2,7 @@ use std::io;
 use std::rc::Rc;
 
 use crate::environment::Environment;
+use crate::runtime::Runtime;
 use crate::value::{Native, Stash, Value};
 
 // a native's name in the language is the name of the Rust function that runs it
@@ -27,6 +28,8 @@ const NATIVES: &[Native] = &[
     native!(stack, 2),
     native!(grab, 2),
     native!(put, 3),
+    native!(gas, 1),
+    native!(gas_left, 0),
 ];
 
 // the global scope a program starts in: empty except for the natives, which are bound before
@@ -42,7 +45,7 @@ pub fn globals() -> Environment {
 // spill(): the next line of standard input as a string, without its line ending, or nil once
 // the input has run out. an empty line is the empty string, which is truthy, so
 // `spin (line = spill())` reads to the end of the input and stops there
-fn spill(_arguments: &[Value]) -> Result<Value, String> {
+fn spill(_runtime: &mut Runtime, _arguments: &[Value]) -> Result<Value, String> {
     let mut line = String::new();
     match io::stdin().read_line(&mut line) {
         Ok(0) => Ok(Value::Nil),
@@ -61,7 +64,7 @@ fn spill(_arguments: &[Value]) -> Result<Value, String> {
 // check what it was given. nil in is nil out for the same reason: spill answers nil at the
 // end of the input, so digits(spill()) has to survive it. any other value is a type error,
 // as it is for every operator
-fn digits(arguments: &[Value]) -> Result<Value, String> {
+fn digits(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     // the evaluator has already checked the count, so the one argument is there
     let text = match &arguments[0] {
         Value::String(text) => text,
@@ -90,13 +93,13 @@ fn digits(arguments: &[Value]) -> Result<Value, String> {
 // sayit(value): the text spittin would print for the value, as a string. + never turns a
 // number into text by itself, so this is how a program joins one onto a string: it asks, on
 // purpose, and the conversion happens nowhere else. a string comes back as it went in
-fn sayit(arguments: &[Value]) -> Result<Value, String> {
+fn sayit(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     Ok(Value::String(arguments[0].to_string()))
 }
 
 // size(text) or size(stash): how many characters a string has, or how many values a stash
 // holds. characters, not bytes, so "é" is 1
-fn size(arguments: &[Value]) -> Result<Value, String> {
+fn size(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     match &arguments[0] {
         Value::String(text) => Ok(Value::Number(text.chars().count() as f64)),
         Value::Stash(stash) => Ok(Value::Number(stash.items.borrow().len() as f64)),
@@ -108,7 +111,7 @@ fn size(arguments: &[Value]) -> Result<Value, String> {
 // position `to`. positions count from 0, so slice(text, 0, size(text)) is the whole string.
 // bounds that don't fit are an error, not quietly cut down to fit: a program that asks for
 // characters that aren't there has a bug, and handing back fewer would hide it
-fn slice(arguments: &[Value]) -> Result<Value, String> {
+fn slice(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     let Value::String(text) = &arguments[0] else {
         return Err("First argument to slice must be a string.".to_string());
     };
@@ -127,7 +130,7 @@ fn slice(arguments: &[Value]) -> Result<Value, String> {
 }
 
 // has(text, part): whether part appears anywhere in text. every string has the empty string
-fn has(arguments: &[Value]) -> Result<Value, String> {
+fn has(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     match (&arguments[0], &arguments[1]) {
         (Value::String(text), Value::String(part)) => {
             Ok(Value::Boolean(text.contains(part.as_str())))
@@ -148,13 +151,13 @@ fn position(value: &Value) -> Option<usize> {
 }
 
 // stash(): a new, empty stash. every call makes a separate one
-fn stash(_arguments: &[Value]) -> Result<Value, String> {
+fn stash(_runtime: &mut Runtime, _arguments: &[Value]) -> Result<Value, String> {
     Ok(Value::Stash(Rc::new(Stash::new())))
 }
 
 // stack(stash, value): puts value on the end of the stash. it changes the stash itself, which
 // every name holding it will see, and answers nil: the change is the point, not a result
-fn stack(arguments: &[Value]) -> Result<Value, String> {
+fn stack(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     let stash = stash_argument(&arguments[0], "stack")?;
     stash.items.borrow_mut().push(arguments[1].clone());
     Ok(Value::Nil)
@@ -163,7 +166,7 @@ fn stack(arguments: &[Value]) -> Result<Value, String> {
 // grab(stash, position): the value at that position, counting from 0. a position with nothing
 // there is an error, not nil: nil could be a value the program stacked, and the two must not
 // look the same
-fn grab(arguments: &[Value]) -> Result<Value, String> {
+fn grab(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     let stash = stash_argument(&arguments[0], "grab")?;
     let items = stash.items.borrow();
     let index = stash_position(&arguments[1], items.len())?;
@@ -173,7 +176,7 @@ fn grab(arguments: &[Value]) -> Result<Value, String> {
 // put(stash, position, value): replaces the value at a position that already holds one. it
 // never grows the stash, so a typo'd position can't leave a gap of nothing behind it; stack
 // is the only way to add
-fn put(arguments: &[Value]) -> Result<Value, String> {
+fn put(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     let stash = stash_argument(&arguments[0], "put")?;
     let mut items = stash.items.borrow_mut();
     let index = stash_position(&arguments[1], items.len())?;
@@ -200,4 +203,27 @@ fn stash_position(value: &Value, length: usize) -> Result<usize, String> {
         ));
     }
     Ok(index)
+}
+
+// gas(steps): the program gets exactly this many steps from here on, or no limit with nil.
+// a program sets its gas once; Gas::set refuses a second call, naming the line of the first
+fn gas(runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
+    let size = match &arguments[0] {
+        Value::Nil => None,
+        steps => match position(steps) {
+            Some(steps) => Some(steps as u64),
+            None => return Err("Gas must be a whole number of steps or nil.".to_string()),
+        },
+    };
+    runtime.gas.set(size, runtime.line)?;
+    Ok(Value::Nil)
+}
+
+// gas_left(): the steps still in the tank, or nil when the program runs without a limit. the
+// count is exact, so the same program always gets the same answer
+fn gas_left(runtime: &mut Runtime, _arguments: &[Value]) -> Result<Value, String> {
+    Ok(match runtime.gas.left() {
+        Some(left) => Value::Number(left as f64),
+        None => Value::Nil,
+    })
 }

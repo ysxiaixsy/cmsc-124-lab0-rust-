@@ -341,6 +341,35 @@ Only `cap` and `nil` are falsey; all other values, including zero, the empty str
 - Call depth: calls run on the interpreter's own 256 MB stack. A call is refused with the runtime error `Stack overflow.`, exit `70`, once three quarters of that stack is in use, so unbounded recursion ends in a diagnostic instead of crashing the process. The limit is measured in stack, not in calls, so the depth it allows depends on how deeply each call nests and on the build: a minimal recursive function gets about 200,000 calls deep in the release build, and `tests/lab5/functions/recursion.trap` holds every build to at least 10,000.
 - An error inside a function reports the line it happened on, not the line of the call, and stops the whole program. A failed call reports the line of its `(`.
 
+### Gas
+
+TrapScript has no infinite loops. Every program runs on one tank of steps, and when the tank is
+empty the program stops with a runtime error that says so, instead of hanging until someone
+presses Ctrl+C or the test harness gives up after 15 seconds. This follows the language's one
+rule: a program that is stuck can't pass for one that is still working.
+
+- What costs a step: every statement run (a block and a loop count as statements), every `spin` condition check, and every call, natives included. So `spin (nocap) {}` still runs dry: its empty body is a block, and each check costs a step. The count is exact, so the same program always uses the same number of steps.
+- The default tank: 20,000,000 steps. A real program never notices it. A loop that never ends stops on its own in about a second in the release build (a busy loop took 1.2 s and an empty one 0.6 s on our machine), well inside the harness's limit.
+- One tank: the whole program shares it. Loops one after another, nested loops, motions, and recursion all draw from it, so the second of two loops starts with what the first left, and an inner loop's passes are paid for on every outer pass. A separate tank per loop would let nesting multiply the budget.
+- Setting it: `gas(n)` gives the program exactly `n` steps from that line on, and `gas(nil)` takes the limit away, on purpose and in plain sight. A program sets its gas once. A second call is the runtime error `Gas was already set on line 2.`, because a loop that called `gas(1000)` on every pass would otherwise refill its own tank forever. Steps used before the call came out of the default tank.
+- Reading it: `gas_left()` is the steps still in the tank, or `nil` with no limit. A `spittin gas_left();` spends its own two steps, the statement and the call, before the tank is read.
+- Running out: the runtime error `Out of gas (20000000 steps).`, exit `70`, on the line of the step that found the tank empty: the statement being run, the `spin` whose condition was being checked, or the call being made. Anything printed before it stays printed.
+- In the REPL each line is its own program, so each line gets a full tank and can set its own gas once.
+- Unbounded recursion usually reaches the stack limit (`Stack overflow.`) before the default tank runs dry, because each call fills the host stack faster than it burns steps. With a smaller tank set by `gas(n)`, recursion runs out of gas like a loop.
+- Precedent: Ethereum charges gas for every step for the same reason. Anyone can run code there, so no program can be allowed to run forever.
+
+```
+gas(100);
+hold i = 0;
+spin (i < 10) {
+  spittin i;
+}
+```
+
+This prints `0` until the tank runs dry, then reports `Out of gas (100 steps).` on line 3.
+Without the `gas(100);` line the same program prints `0` for about a second on the default
+tank and then stops the same way.
+
 ## Native functions
 
 
@@ -356,6 +385,8 @@ Only `cap` and `nil` are falsey; all other values, including zero, the empty str
 | `stack` | a stash, then any value | `nil` | Puts the value on the end of the stash, changing the stash itself. Answers `nil`, because the change is the point. |
 | `grab` | a stash, then a position | the value there | The value at that position, counting from `0`. A position with nothing there is `Position 3 is out of range for a stash of 3.`, not `nil`, because `nil` could be a value the program stacked. |
 | `put` | a stash, a position, then any value | `nil` | Replaces the value at a position that already holds one. It never grows the stash, so a wrong position is an error instead of a gap; `stack` is the only way to add. |
+| `gas` | a whole number of steps, or `nil` | `nil` | Gives the program exactly that many steps from here on, or no limit with `nil`. Only once per program: a second call is `Gas was already set on line 2.` Anything else is `Gas must be a whole number of steps or nil.` See Gas under Semantics. |
+| `gas_left` | none | a number, or `nil` | The steps still in the tank, or `nil` when the program runs without a limit. |
 
 ```
 hold total = 0;
@@ -432,6 +463,7 @@ Runtime errors name the line and stop the program:
 [line 3] Runtime error: Expected 2 arguments but got 1.
 [line 4] Runtime error: Can only call motions.
 [line 5] Runtime error: Stack overflow.
+[line 3] Runtime error: Out of gas (20000000 steps).
 [line 3] Runtime error: Can't assign to locked 'x'.
 [line 4] Runtime error: Position 1 is out of range for a stash of 1.
 ```
@@ -446,6 +478,7 @@ The parser reports syntax errors with the token line and continues recovery at a
 | runtime type error, division by zero, or an undefined variable | 70 |
 | assigning to a locked binding, or redeclaring one in its own scope | 70 |
 | a call with the wrong number of arguments, a call of something that is not a function, or calls nested past the stack limit | 70 |
+| running out of gas, or setting gas a second time | 70 |
 | `spill` failing to read standard input, such as input that is not valid UTF-8, or `digits` given something that is neither a string nor `nil` | 70 |
 | a native given the wrong kind of argument, or a position that is not whole or does not fit (`slice`, `grab`, `put`) | 70 |
 
@@ -688,6 +721,7 @@ guess `var`, but this tradeoff is worth it because personality creates identity.
 - Parser recovery stops at semicolons and before `hold`, `locked`, `motion`, `typeshi`, `pause`, `spittin`, `{`, and `}`. A missing semicolon before a statement that begins with an expression still hides any error in that statement, because nothing marks where it starts. The body of a motion with a malformed header is skipped, so errors inside it are not reported until the header is fixed.
 - A function and the scope it was declared in refer to each other, and scopes are reference-counted, so a function declared inside a block or a call keeps that scope's memory until the program exits. A loop that declares a function on every pass grows memory with every pass. A stash stacked into itself, directly or through another stash, is never freed for the same reason.
 - The call depth limit is a share of the host stack rather than a fixed number of calls, so the deepest recursion a program can reach differs between builds and platforms.
+- The default gas tank is a fixed number of steps, not a time limit, so how long a stuck program runs before it stops depends on the machine and on how much each step does. A program that genuinely needs more than 20,000,000 steps has to say so with `gas(nil)` or a bigger `gas(n)`.
 - A REPL line is a complete program, so a block must open and close on one line.
 - Expressions can nest at most 10,000 levels. The `tests/lab3/nesting/` and `nesting_*_over_limit` tests are written against that exact number, so changing it means regenerating them.
 
@@ -700,7 +734,7 @@ guess `var`, but this tradeoff is worth it because personality creates identity.
 | Lab 2 | Drafted the expression grammar. `==` and `!=` now bind looser than `<`, `<=`, `>`, and `>=` (they shared one precedence level in Lab 1), and `!` and unary `-` sit at the tightest level. The whole ladder is now parsed. Expression statements end with semicolons; newlines are whitespace, so expressions and groups can span lines and multiple statements can share one line. Multiline string values print with escaped line breaks. Parser recovery proceeds at semicolons or EOF. |
 | Lab 3 | Expressions evaluate. Runtime values are numbers, strings, booleans, and `nil`. Only `cap` and `nil` are falsey. There is no implicit coercion: mixed types are a runtime error, `1 == "1"` is `cap` rather than an error, and division by zero is an error rather than infinity. Runtime errors exit `70`. `--eval` prints every expression statement's value. |
 | Lab 4 | Programs run. Plain `./run <file>` executes and only `spittin` writes to stdout. `hold` creates bindings and `=` updates them without ever creating one, so a misspelled name is an error. Blocks bring nested static scopes and shadowing. Parser recovery resumes before statement keywords as well as after semicolons. Expressions and blocks nest at most 10,000 levels. |
-| Lab 5 | Control flow and functions. `ong`/`wait`/`nah` choose, `spin` repeats, and `pause` ends the nearest `spin`. `&&` and `||` short-circuit and produce the deciding operand. `motion` declares a function, calls are a postfix on any expression, `typeshi` returns, and functions are values with closures over static scope. `locked` declares a binding that can't be assigned or redeclared. Environments became reference-counted. Natives: `spill`, `digits`, `sayit`, `size`, `slice`, `has`, and the stash natives `stash`, `stack`, `grab`, and `put`, which bring the first value that can change after it is made. |
+| Lab 5 | Control flow and functions. `ong`/`wait`/`nah` choose, `spin` repeats, and `pause` ends the nearest `spin`. `&&` and `||` short-circuit and produce the deciding operand. `motion` declares a function, calls are a postfix on any expression, `typeshi` returns, and functions are values with closures over static scope. `locked` declares a binding that can't be assigned or redeclared. Environments became reference-counted. Natives: `spill`, `digits`, `sayit`, `size`, `slice`, `has`, and the stash natives `stash`, `stack`, `grab`, and `put`, which bring the first value that can change after it is made. Every program runs on a tank of gas, so no loop or recursion runs forever; `gas` and `gas_left` set and read it. |
 
 ### Lab 3 Week 2 progress
 

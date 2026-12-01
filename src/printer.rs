@@ -9,9 +9,9 @@ pub fn print(program: &Program, mut emit: impl FnMut(String)) {
 
 fn print_statement(statement: &Stmt) -> String {
     match statement {
-        Stmt::Expression(expr) => print_expression(expr),
+        Stmt::Expression { expr, .. } => print_expression(expr),
         // the keyword leads, the same way an operator does, so the statement form is visible
-        Stmt::Print(expr) => format!("(spittin {})", print_expression(expr)),
+        Stmt::Print { expr, .. } => format!("(spittin {})", print_expression(expr)),
         Stmt::Hold {
             name,
             initializer: Some(expr),
@@ -23,7 +23,7 @@ fn print_statement(statement: &Stmt) -> String {
         Stmt::Locked { name, value } => {
             format!("(locked {} {})", name.lexeme, print_expression(value))
         }
-        Stmt::Block(statements) => print_block(statements),
+        Stmt::Block { statements, .. } => print_block(statements),
         // the name, then the parameters in their own parentheses so a motion with none still
         // shows the slot, then the body: (motion add (a b) (block (typeshi (+ a b))))
         Stmt::Motion(declaration) => {
@@ -39,14 +39,17 @@ fn print_statement(statement: &Stmt) -> String {
                 print_block(&declaration.body)
             )
         }
-        Stmt::Return(Some(expr)) => format!("(typeshi {})", print_expression(expr)),
-        Stmt::Return(None) => "(typeshi)".to_string(),
-        Stmt::Pause => "(pause)".to_string(),
+        Stmt::Return {
+            value: Some(expr), ..
+        } => format!("(typeshi {})", print_expression(expr)),
+        Stmt::Return { value: None, .. } => "(typeshi)".to_string(),
+        Stmt::Pause { .. } => "(pause)".to_string(),
         // the else slot is printed only when it exists, so a bare ong reads (ong cond then)
         Stmt::Ong {
             condition,
             then_branch,
             else_branch,
+            ..
         } => {
             let mut text = format!(
                 "(ong {} {}",
@@ -60,7 +63,9 @@ fn print_statement(statement: &Stmt) -> String {
             text.push(')');
             text
         }
-        Stmt::Spin { condition, body } => format!(
+        Stmt::Spin {
+            condition, body, ..
+        } => format!(
             "(spin {} {})",
             print_expression(condition),
             print_statement(body)
