@@ -65,6 +65,14 @@ pub enum Stmt {
     Pause {
         line: usize,
     },
+    // deal { ... } nah { ... }: the body happens completely or not at all. if it fails,
+    // everything it could have changed is put back and the fallback, when there is one, runs
+    // instead. the keyword keeps its token so a receipt can say which deal was run back
+    Deal {
+        keyword: Token,
+        body: Vec<Stmt>,
+        fallback: Option<Vec<Stmt>>,
+    },
 }
 
 // the source value a literal node holds

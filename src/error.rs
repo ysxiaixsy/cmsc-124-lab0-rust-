@@ -19,6 +19,9 @@ pub struct RuntimeError {
     // the receipt in words, written once the error reaches the top of the program, and only
     // when the program asked for one
     pub receipt: Option<String>,
+    // an error no deal may catch. running out of gas is final: if a deal could catch it, an
+    // empty fallback would let a program that ran dry end as if it had finished
+    pub fatal: bool,
 }
 
 // what was being done when the error happened
@@ -59,6 +62,10 @@ pub enum Stop {
     Spin {
         line: usize,
     },
+    // a deal with no fallback: it was run back, then the error carried on
+    Deal {
+        line: usize,
+    },
 }
 
 impl RuntimeError {
@@ -74,11 +81,17 @@ impl RuntimeError {
             failed: None,
             trail: Vec::new(),
             receipt: None,
+            fatal: false,
         }
     }
 
     // records what failed. the innermost operation wins: an error that already says what
     // failed keeps it on the way out
+    pub fn fatal(mut self) -> Self {
+        self.fatal = true;
+        self
+    }
+
     pub fn with_failed(mut self, failed: Failed) -> Self {
         if self.failed.is_none() {
             self.failed = Some(failed);

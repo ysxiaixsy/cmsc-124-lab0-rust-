@@ -55,6 +55,7 @@ Exit codes: `0` when the file is accepted, `65` when it is rejected before runni
 | `motion` | function |
 | `pause` | break |
 | `typeshi` | return |
+| `deal` | a block that happens completely or not at all |
 | `spittin` | print |
 | `nil` | absence of a value |
 | `cap` | boolean false |
@@ -170,13 +171,14 @@ motionDeclaration   → "motion" IDENTIFIER "(" parameters? ")" block
 parameters          → IDENTIFIER ( "," IDENTIFIER )*
 holdDeclaration     → "hold" IDENTIFIER ( "=" expression )? ";"
 lockedDeclaration   → "locked" IDENTIFIER "=" expression ";"
-statement           → block | ongStatement | spinStatement | pauseStatement | returnStatement
-                    | printStatement | expressionStatement
+statement           → block | ongStatement | spinStatement | pauseStatement | dealStatement
+                    | returnStatement | printStatement | expressionStatement
 block               → "{" declaration* "}"
 ongStatement        → "ong" "(" expression ")" statement
                       ( "wait" "(" expression ")" statement )* ( "nah" statement )?
 spinStatement       → "spin" "(" expression ")" statement
 pauseStatement      → "pause" ";"
+dealStatement       → "deal" block ( "nah" block )?
 returnStatement     → "typeshi" expression? ";"
 printStatement      → "spittin" expression ";"
 expressionStatement → expression ";"
@@ -206,6 +208,7 @@ primary    → NUM | DEC | STRING | "nocap" | "cap" | "nil" | IDENTIFIER | "(" e
 - **Calls:** a call is a postfix on any primary, and the rule loops, so a call's result can be called in turn: `f(1)(2)`. Calls bind tighter than unary operators, so `-f(x)` negates the result. An argument is any expression, including an assignment. A call is not an assignment target: `f() = 1;` is rejected with exit `65`.
 - **`typeshi`** takes an optional expression and is only legal inside a motion body. Anywhere else, including a block or a loop at the top level, is a syntax error, so the file is rejected before it runs.
 - **`pause`** is only legal inside a `spin` body, at any depth of blocks and `ong`s within it. A motion body starts with no loops around it, even when the `motion` declaration itself sits inside a `spin`, because a `pause` in the body would run during a call, not during that loop. Anywhere else is the syntax error `Can't use 'pause' outside a spin.`, exit `65`.
+- **`deal`** takes a block, and optionally `nah` and a second block as its fallback. Both must be blocks, because a deal is about a group of changes: `deal x = 2;` is the syntax error `Expect '{' after deal.` and `deal { } nah spittin x;` is `Expect '{' after nah.`, both exit `65`. `nah` here is the same keyword that ends an `ong` chain; after a deal it means "if the deal fell through."
 - **`locked`** declares like `hold`, but the value is required: a locked name can never be assigned later, so one declared without a value would be stuck at `nil`. `locked x;` is the syntax error `Expect '=' after locked name.`, exit `65`.
 - The rules go from loosest-binding (`assignment`) to tightest (`primary`), and each rule only calls the one below it. That is what makes `!` bind tighter than `==`: `!nocap == cap` parses as `(== (! nocap) cap)`.
 - The `( ... )*` loops make every binary operator left-associative: `1 != 2 != 3` parses as `(!= (!= 1.0 2.0) 3.0)`.
@@ -232,7 +235,7 @@ The program root is not printed as a wrapper. The printer visits its statement c
 That is the output for `(1 == 2) != !cap`.
 
 - One line per statement, in prefix form: the operator comes first, then its operands.
-- Statements with a keyword lead with it: `(spittin 1.0)`, `(hold x 1.0)`, and `(hold x)` when there is no initializer. `locked x = 1;` prints as `(locked x 1.0)` and `pause;` as `(pause)`.
+- Statements with a keyword lead with it: `(spittin 1.0)`, `(hold x 1.0)`, and `(hold x)` when there is no initializer. `locked x = 1;` prints as `(locked x 1.0)` and `pause;` as `(pause)`. A deal prints its body and fallback as blocks: `deal { hold x = 1; } nah { spittin 2; }` prints as `(deal (block (hold x 1.0)) (block (spittin 2.0)))`, and `deal {}` as `(deal (block))`.
 - Names print bare, and assignment prints as an operator: `(= x (+ x 1.0))`.
 - A block prints on one line with its statements in order: `{ hold x = 1; spittin x; }` prints as `(block (hold x 1.0) (spittin x))`, and `{}` prints as `(block)`.
 - A motion prints its name, its parameters in their own parentheses, and its body as a block: `motion add(a, b) { typeshi a + b; }` prints as `(motion add (a b) (block (typeshi (+ a b))))`. With no parameters the slot stays, as `()`. A bare `typeshi;` prints as `(typeshi)`.
@@ -407,6 +410,39 @@ settle();
 - A receipt costs nothing until a program asks for one. After that, each call copies its arguments so the receipt can show them.
 - In the REPL each line is its own program, so `receipts(...)` lasts for that line.
 
+### Run it back
+
+A block that fails halfway normally keeps the half it finished: in
+`{ wallet = wallet - 50; savings = savings + 50 / 0; }`, `wallet` has already lost 50 when the
+division fails, and the program goes on looking as if half a transfer happened. A `deal`
+happens completely or not at all:
+
+```
+hold wallet = 100;
+hold savings = 0;
+deal {
+  wallet = wallet - 50;
+  savings = savings + 50 / 0;
+} nah {
+  spittin "transfer failed, nothing changed";
+}
+spittin wallet;
+spittin savings;
+```
+
+This prints `transfer failed, nothing changed`, `100`, and `0`.
+
+- If the body finishes, every change it made stays and the fallback never runs. A `typeshi` or `pause` inside it counts as finishing, and passes up as it would from any block.
+- If anything in the body fails, everything the deal could have changed is put back, and the fallback runs instead. The program carries on.
+- With no `nah`, the deal is still put back, and then the error carries on as usual. In a file that ends the program; in the REPL the session keeps the values from before the deal.
+- How it's put back: before the body runs, the deal takes a snapshot of everything it can reach, and on a failure it writes the snapshot back. Code inside a deal can only change what it can name: the scopes around it out to the globals, the scope each function in them was declared in, and the contents of each stash, stashes inside stashes included. So that is what the snapshot copies. A closure's private counter and a stash's contents both come back. The copies go back into the same scopes and stashes, never new ones, so every name and closure that pointed at them still does, and a stash is still `==` to every other name for it. Anything made during the deal is simply dropped, because once the old values are back nothing outside the deal points at it. The snapshot idea was sir Ren's suggestion.
+- What can't be put back, by design: output already printed by `spittin` stays printed, a line already read by `spill` stays read, and gas used inside a failed deal isn't given back, because that work really happened. These are the same limits a database transaction has: it can undo its data, not an email it already sent.
+- Running out of gas is never caught. The deal is put back as for any failure, but the fallback doesn't run and the error carries on, so not even an empty fallback can make a program that ran dry end as if it had finished. A stack overflow, on the other hand, is caught like any other error: by the time the deal sees it every call has already returned, so carrying on is safe.
+- Deals nest. Each keeps its own snapshot, so an inner failure puts back only what the inner deal changed, and an outer failure puts back everything, including what an inner deal had kept.
+- The catching half is the host's own error handling: runtime errors already travel up as Rust `Result`s, and a deal matches its body's result instead of passing an error on.
+- With receipts on, a deal with no fallback that was run back appears in the trail as `in deal at line 5, run back`.
+- Cost: every deal copies everything it can reach, so a deal inside a long loop in a large program does a lot of copying. At TrapScript's scale that is not noticeable.
+
 ## Native functions
 
 
@@ -506,13 +542,13 @@ Runtime errors name the line and stop the program. A program that called `receip
 [line 4] Runtime error: Position 1 is out of range for a stash of 1.
 ```
 
-The parser reports syntax errors with the token line and continues recovery at a statement boundary, or EOF, while ensuring it makes progress. A statement boundary is just after a semicolon, or just before a token that starts a statement (`hold`, `locked`, `motion`, `typeshi`, `pause`, `spittin`, `{`) or ends a block (`}`). Stopping before `}` means an error inside a block is recorded and the block still parses to its own closing brace, so one mistake does not turn the rest of the block, or its `}`, into further errors. A `}` with no open block is reported once and skipped. A block nested past the limit is reported once and skipped through its matching `}`. A motion whose header is malformed is reported once and its body is skipped through its matching `}`: parsed as a top-level block instead, every `typeshi` inside it would be reported again as being outside a motion. A missing semicolon, including after the last expression at EOF, is a syntax error. A missing operand is reported at the token or EOF where parsing fails. The parser publishes no program if any syntax errors occurred. Like `--tokenize`, a rejected file prints nothing to stdout and exits `65`.
+The parser reports syntax errors with the token line and continues recovery at a statement boundary, or EOF, while ensuring it makes progress. A statement boundary is just after a semicolon, or just before a token that starts a statement (`hold`, `locked`, `motion`, `typeshi`, `pause`, `deal`, `spittin`, `{`) or ends a block (`}`). Stopping before `}` means an error inside a block is recorded and the block still parses to its own closing brace, so one mistake does not turn the rest of the block, or its `}`, into further errors. A `}` with no open block is reported once and skipped. A block nested past the limit is reported once and skipped through its matching `}`. A motion whose header is malformed is reported once and its body is skipped through its matching `}`: parsed as a top-level block instead, every `typeshi` inside it would be reported again as being outside a motion. A missing semicolon, including after the last expression at EOF, is a syntax error. A missing operand is reported at the token or EOF where parsing fails. The parser publishes no program if any syntax errors occurred. Like `--tokenize`, a rejected file prints nothing to stdout and exits `65`.
 
 
 | Failure | Exit code |
 |---|---|
 | lexical error: unexpected character (including a lone `&` or `\|`) or unterminated string | 65 |
-| syntax error: a missing `)`, a missing operand, a token that can't start an expression, a malformed `hold`, `locked`, or `motion`, a duplicate parameter name, a `typeshi` outside a motion, a `pause` outside a `spin`, an invalid assignment target, an unclosed block or a stray `}`, or an expression or block nested past the limit | 65 |
+| syntax error: a missing `)`, a missing operand, a token that can't start an expression, a malformed `hold`, `locked`, `motion`, or `deal`, a duplicate parameter name, a `typeshi` outside a motion, a `pause` outside a `spin`, an invalid assignment target, an unclosed block or a stray `}`, or an expression or block nested past the limit | 65 |
 | runtime type error, division by zero, or an undefined variable | 70 |
 | assigning to a locked binding, or redeclaring one in its own scope | 70 |
 | a call with the wrong number of arguments, a call of something that is not a function, or calls nested past the stack limit | 70 |
@@ -756,9 +792,10 @@ guess `var`, but this tradeoff is worth it because personality creates identity.
 - Redeclaring a locked name in the same scope is caught when the second declaration runs, not before the program starts, so code before it has already run.
 - The test harness does not supply standard input: a test's interpreter inherits whatever the harness was started with, which is a terminal when run by hand. A test that called `spill` would wait for typing and time out, so the tests cover everything about `spill` except the read itself, which was checked by piping input in.
 - There are no anonymous functions: every user function comes from a `motion` declaration.
-- Parser recovery stops at semicolons and before `hold`, `locked`, `motion`, `typeshi`, `pause`, `spittin`, `{`, and `}`. A missing semicolon before a statement that begins with an expression still hides any error in that statement, because nothing marks where it starts. The body of a motion with a malformed header is skipped, so errors inside it are not reported until the header is fixed.
+- Parser recovery stops at semicolons and before `hold`, `locked`, `motion`, `typeshi`, `pause`, `deal`, `spittin`, `{`, and `}`. A missing semicolon before a statement that begins with an expression still hides any error in that statement, because nothing marks where it starts. The body of a motion with a malformed header is skipped, so errors inside it are not reported until the header is fixed.
 - A function and the scope it was declared in refer to each other, and scopes are reference-counted, so a function declared inside a block or a call keeps that scope's memory until the program exits. A loop that declares a function on every pass grows memory with every pass. A stash stacked into itself, directly or through another stash, is never freed for the same reason.
 - The call depth limit is a share of the host stack rather than a fixed number of calls, so the deepest recursion a program can reach differs between builds and platforms.
+- A deal copies everything it can reach every time it runs, so its cost grows with the size of the program's data rather than with what the deal changes.
 - A receipt shows values, not the source text of the expression that failed: `total / count` appears as `90 / 0`.
 - Receipts can't be turned off again once a program has turned them on; `receipts(...)` only changes the limits.
 - The default gas tank is a fixed number of steps, not a time limit, so how long a stuck program runs before it stops depends on the machine and on how much each step does. A program that genuinely needs more than 20,000,000 steps has to say so with `gas(nil)` or a bigger `gas(n)`.
@@ -774,7 +811,7 @@ guess `var`, but this tradeoff is worth it because personality creates identity.
 | Lab 2 | Drafted the expression grammar. `==` and `!=` now bind looser than `<`, `<=`, `>`, and `>=` (they shared one precedence level in Lab 1), and `!` and unary `-` sit at the tightest level. The whole ladder is now parsed. Expression statements end with semicolons; newlines are whitespace, so expressions and groups can span lines and multiple statements can share one line. Multiline string values print with escaped line breaks. Parser recovery proceeds at semicolons or EOF. |
 | Lab 3 | Expressions evaluate. Runtime values are numbers, strings, booleans, and `nil`. Only `cap` and `nil` are falsey. There is no implicit coercion: mixed types are a runtime error, `1 == "1"` is `cap` rather than an error, and division by zero is an error rather than infinity. Runtime errors exit `70`. `--eval` prints every expression statement's value. |
 | Lab 4 | Programs run. Plain `./run <file>` executes and only `spittin` writes to stdout. `hold` creates bindings and `=` updates them without ever creating one, so a misspelled name is an error. Blocks bring nested static scopes and shadowing. Parser recovery resumes before statement keywords as well as after semicolons. Expressions and blocks nest at most 10,000 levels. |
-| Lab 5 | Control flow and functions. `ong`/`wait`/`nah` choose, `spin` repeats, and `pause` ends the nearest `spin`. `&&` and `||` short-circuit and produce the deciding operand. `motion` declares a function, calls are a postfix on any expression, `typeshi` returns, and functions are values with closures over static scope. `locked` declares a binding that can't be assigned or redeclared. Environments became reference-counted. Natives: `spill`, `digits`, `sayit`, `size`, `slice`, `has`, and the stash natives `stash`, `stack`, `grab`, and `put`, which bring the first value that can change after it is made. Every program runs on a tank of gas, so no loop or recursion runs forever; `gas` and `gas_left` set and read it. A program can call `receipts` to have each runtime error show what failed, with its values, and the trail of motions and spins out of it. |
+| Lab 5 | Control flow and functions. `ong`/`wait`/`nah` choose, `spin` repeats, and `pause` ends the nearest `spin`. `&&` and `||` short-circuit and produce the deciding operand. `motion` declares a function, calls are a postfix on any expression, `typeshi` returns, and functions are values with closures over static scope. `locked` declares a binding that can't be assigned or redeclared. Environments became reference-counted. Natives: `spill`, `digits`, `sayit`, `size`, `slice`, `has`, and the stash natives `stash`, `stack`, `grab`, and `put`, which bring the first value that can change after it is made. Every program runs on a tank of gas, so no loop or recursion runs forever; `gas` and `gas_left` set and read it. A program can call `receipts` to have each runtime error show what failed, with its values, and the trail of motions and spins out of it. `deal { } nah { }` makes a block happen completely or not at all: a failure puts back everything the deal could reach and runs the fallback. |
 
 ### Lab 3 Week 2 progress
 

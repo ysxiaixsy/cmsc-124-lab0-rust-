@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Program, Stmt};
-use crate::environment::Environment;
+use crate::environment::{Environment, Snapshot};
 use crate::error::{Failed, RuntimeError, Stop};
 use crate::runtime::Runtime;
 use crate::tokens::{Token, Tokentypes};
@@ -183,6 +183,37 @@ impl Interpreter<'_> {
                         error
                     });
             }
+            // a deal happens completely or not at all. everything it could change is copied
+            // before it runs; if it fails, the copies go back, so not even half of it stays
+            // done. with a fallback, that runs instead and the program carries on. without
+            // one, the error carries on too, after the program is back as it was. a typeshi or
+            // pause inside it is a success, and passes up like any other. running out of gas is
+            // put back like any failure but never caught: the fallback doesn't run, and the
+            // error carries on, so a program that ran dry can't end as if it had finished
+            Stmt::Deal {
+                keyword,
+                body,
+                fallback,
+            } => {
+                let snapshot = Snapshot::take(environment);
+                return match self.execute_all(body, &environment.child()) {
+                    Ok(flow) => Ok(flow),
+                    Err(mut error) => {
+                        snapshot.restore();
+                        match fallback {
+                            Some(fallback) if !error.fatal => {
+                                self.execute_all(fallback, &environment.child())
+                            }
+                            _ => {
+                                if self.runtime.receipts.is_some() {
+                                    error.trail.push(Stop::Deal { line: keyword.line });
+                                }
+                                Err(error)
+                            }
+                        }
+                    }
+                };
+            }
             // the block's scope is released when this arm ends, however it ends, unless a
             // function declared inside it is still holding on. the enclosing scope was never
             // replaced, so there is nothing to restore after an error
@@ -338,7 +369,7 @@ impl Interpreter<'_> {
         self.runtime
             .gas
             .burn()
-            .map_err(|message| RuntimeError::at_line(self.line, message))
+            .map_err(|message| RuntimeError::at_line(self.line, message).fatal())
     }
 
     // a missing initializer or typeshi value is nil
@@ -419,7 +450,7 @@ fn statement_line(statement: &Stmt) -> usize {
         | Stmt::Pause { line } => *line,
         Stmt::Hold { name, .. } | Stmt::Locked { name, .. } => name.line,
         Stmt::Motion(declaration) => declaration.name.line,
-        Stmt::Spin { keyword, .. } => keyword.line,
+        Stmt::Spin { keyword, .. } | Stmt::Deal { keyword, .. } => keyword.line,
     }
 }
 
