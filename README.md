@@ -1002,6 +1002,72 @@ expected output at the top, and runs with `./run examples/<name>.trap`.
 generic keyword set (`if`, `else`, `var`) because we wanted something fun and recognizable--that if you saw the keywords you'd immediately know it's TrapScript. Though, this trades familiarity for personality, a newcomer(in the sense that they came from a different programming language) can't guess that `hold` means variable declaration the way they could
 guess `var`, but this tradeoff is worth it because personality creates identity. Standard syntax is sterile and forgettable, but TrapScript turns writing code into an expressive, culturally distinct experience. Once you learn the slang logic, like "holding" a variable or putting a function into "motion," the syntax becomes natural and memorable. The slight learning curve gives TrapScript a unique soul instead of just being another generic Python clone.
 
+**The rule underneath: no cap.** Several of our decisions were made separately, for separate
+reasons, and turned out to share one principle: the language never pretends. Mixed types are an
+error instead of a conversion, so `"5" + 1` fails rather than guessing. `1 == "1"` is `cap`, because
+two different things aren't the same. Division by zero is an error, not an infinity nobody asked
+for. `=` only updates a binding and never creates one, so a misspelled name is an error, not a new
+variable. A wrong argument count is an error, not `nil` filled in for the missing one. A stash
+position or a slice that isn't there is an error, not a quiet `nil` or a shorter string. Some of
+these are simply what the textbook's language does and we followed it; what we added in Lab 5 was
+naming the rule and using it to decide everything after, including the niches. The booleans are
+literally `nocap` and `cap`, so a language whose word for true means "I'm not lying" seemed like the
+right one to be strict about it.
+
+**Decisions we reversed.**
+
+- We added a `>>` pipeline operator in the first week of Lab 1 and removed it five days later. It was
+  borrowed from other languages, had no use yet, and every operator is a word users can't spend on
+  something else.
+- Late in Lab 1 the token output gained a `literal` field, and a string's lexeme started keeping its
+  quotes, which meant regenerating every `tests/lab1` expectation. It was worth it: the lexeme now is
+  exactly the source text.
+- In Lab 1, `==` and `!=` shared a precedence level with `<` and `>`. In Lab 2 they moved one level
+  looser, so `a < b == c < d` compares two comparisons, as in C.
+- Through Lab 4, a block pushed a new scope and popped it on the way out. Lab 5's closures broke that:
+  a function has to keep the scope it was declared in after the block that made it has ended, so
+  scopes became reference-counted handles, and a block or a call simply makes a child of the one it
+  runs in. The cost is the reference-count leak listed under known limitations.
+- Redeclaring a name in the same scope stayed legal, because retyping a line at the REPL should not
+  be an error. `locked` is the exception we added later: a locked name refuses a second declaration,
+  because otherwise locking it would promise nothing.
+
+**Why these three niches.** We listed seven things a program can lie about, and picked the three that
+fix a problem we could show. Gas exists because a `spin` that forgot to change its condition used to
+hang silently until someone noticed; now it ends with an error and a line. Receipts exist because an
+error said what went wrong but not with which values or how the program got there. Run it back exists
+because a block that failed halfway kept the half it finished, so the program looked as if half a
+transfer happened. Gas and Receipts were approved by our instructor, and the snapshot design behind deals
+was his suggestion. We left out taint tracking for input, contracts on functions, and declared side effects:
+each would have touched every operator or every call, and we preferred three finished features to six
+half-built ones. Each of the three has precedents (Ethereum's gas, tracebacks, database transactions),
+and we don't claim otherwise; what is ours is putting them together under one rule in a small
+scripting language.
+
+**Is it pleasant to write in?** Writing `examples/hustle.trap`, a 230-line program, was the honest
+test, and the answer is: in parts.
+
+- The slang stops being a barrier quickly. An `ong` / `wait` / `nah` chain reads naturally, and
+  `typeshi;` as an early exit is fine.
+- The strictness earned its keep. Every refusal in the stall says exactly why, a sale either happens
+  completely or not at all, and `gas_left()` told us what the whole day cost for free.
+- There are no records or maps, so one item's name, price, stock, and sales live in four parallel
+  stashes kept in step by position. That was the most annoying part.
+- There is no split, so breaking a line into words is a 20-line loop over `slice`.
+- Strings have no escapes, so a message can't contain a double quote, and every number in a message
+  needs `sayit`. The second is the rule working as intended; the first is a gap.
+- A program has no way to fail on purpose. A deal can only catch accidental failures, so the stall
+  checks orders with `ong` and refuses them by hand, and uses the deal as a safety net for the failure
+  nobody planned for (selling an item that has no price yet).
+- Smaller gaps: no remainder operator, every number is a float, and nothing can be removed from a
+  stash.
+
+**What we'd do differently.** If we started again, we would add records or maps before the stash, a
+way to raise an error on purpose so deals can be used deliberately, string escapes, and a resolver
+pass so an undefined name is caught before the program runs instead of when the line is reached. We
+would also drop `true` and `false`, which still work alongside `nocap` and `cap` and give one truth two
+spellings.
+
 ## Known limitations
 
 - `true` and `false` still scan as booleans alongside `nocap` and `cap`.
