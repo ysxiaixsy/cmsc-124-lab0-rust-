@@ -9,7 +9,7 @@
 
 ## Overview
 
-TrapScript is a dynamically typed scripting language styled on internet slang.
+TrapScript is a small, dynamically typed scripting language written in internet slang, with one rule underneath the slang: **no cap**. The language never lies to you and never lies for you. It refuses to guess: nothing is converted behind your back, division by zero is an error rather than infinity, `=` never quietly creates a variable, and asking for something that isn't there is an error rather than a silent `nil`. Three features push that rule further than ordinary scripting languages do: every program runs on a tank of **gas**, so nothing runs forever; a program can ask for **receipts**, so an error shows what actually happened and how the program got there; and a **deal** block happens completely or not at all. It's for people learning how a language works, and for small scripts that keep books, like the stall ledger in `examples/hustle.trap`, where a half-finished change or a guessed value would be a bug. Writing it feels casual on the surface and strict underneath: the keywords are slang, but the interpreter holds you to exactly what you wrote.
 
 
 ## Host language and build
