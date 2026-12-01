@@ -705,6 +705,150 @@ tests/lab4/errors/syntax/unclosed_block.trap                  a block with no cl
 tests/lab4/errors/syntax/stray_brace.trap                     a } with no open block; exits 65
 tests/lab4/errors/syntax/recovery_in_block.trap               errors inside a block are reported and the block still closes; exits 65
 tests/lab4/errors/syntax/recovery_at_keyword.trap             recovery resumes at spittin and hold after a missing semicolon; exits 65
+tests/lab5/conditionals/branches.trap                          ong takes its then branch or its nah; a wait chain reaches its middle and its nah
+tests/lab5/conditionals/dangling_else.trap                     with no braces, a nah belongs to the nearest ong that has none yet
+tests/lab5/conditionals/nested.trap                            an ong inside an ong selects the inner branch on its own
+tests/lab5/conditionals/no_else.trap                           an ong with no nah does nothing when false, and the program carries on
+tests/lab5/conditionals/only_chosen_branch.trap                the untaken branch holds an expression that would be a runtime error if it ran
+tests/lab5/conditionals/truthiness.trap                        conditions use the Lab 3 rule: only cap and nil are falsey
+tests/lab5/deal/limits.trap                                    printed output stays printed; a failure inside a called motion counts; typeshi and pause pass through a deal
+tests/lab5/deal/nested.trap                                    an inner failure puts back only the inner deal; an outer failure puts back everything
+tests/lab5/deal/reach.trap                                     a closure counter and a stash go back too, and the stash is still the same stash
+tests/lab5/deal/stack_overflow.trap                            a stack overflow is caught: the deal is put back and its fallback runs
+tests/lab5/deal/transfer.trap                                  a transfer that fails halfway is put back and the fallback runs; a successful deal keeps its changes
+tests/lab5/errors/runtime/argument_error_first.trap            the arguments run before the callee is checked, so the error inside one is what is reported; exits 70
+tests/lab5/errors/runtime/arity_too_few.trap                   a missing argument is not filled with nil; exits 70
+tests/lab5/errors/runtime/arity_too_many.trap                  a spare argument is not dropped, and the body never starts; exits 70
+tests/lab5/errors/runtime/call_nil_result.trap                 a motion with no typeshi produces nil, and nil cannot be called; exits 70
+tests/lab5/errors/runtime/call_non_motion.trap                 only a motion can be called, not a string that spells its name; exits 70
+tests/lab5/errors/runtime/call_reports_opening_line.trap       a failed call reports the line its ( is on, wherever the arguments end; exits 70
+tests/lab5/errors/runtime/called_before_declaration.trap       a declaration binds its name when it runs, so a call above it finds nothing yet; exits 70
+tests/lab5/errors/runtime/deal_empty_fallback_out_of_gas.trap  running out of gas is final: an empty fallback cannot turn it into a clean exit; exits 70
+tests/lab5/errors/runtime/deal_out_of_gas.trap                 gas used inside a failed deal isn't given back, so an endless deal can't run its fallback; exits 70
+tests/lab5/errors/runtime/deal_without_fallback.trap           with no nah, a failed deal is still put back, and then the error carries on; exits 70
+tests/lab5/errors/runtime/digits_arity.trap                    Expected 1 arguments but got 0; exits 70
+tests/lab5/errors/runtime/digits_not_a_string.trap             digits takes a string or nil, and anything else is a type error; exits 70
+tests/lab5/errors/runtime/error_inside_motion.trap             an error inside a motion stops the whole program and reports its own line; exits 70
+tests/lab5/errors/runtime/gas_not_whole.trap                   Gas must be a whole number of steps or nil; exits 70
+tests/lab5/errors/runtime/gas_set_twice.trap                   gas is set once, so a loop cannot refill its own tank; exits 70
+tests/lab5/errors/runtime/grab_empty.trap                      Position 0 is out of range for a stash of 0; exits 70
+tests/lab5/errors/runtime/grab_not_a_stash.trap                First argument to grab must be a stash; exits 70
+tests/lab5/errors/runtime/grab_not_whole.trap                  Stash positions must be whole numbers; exits 70
+tests/lab5/errors/runtime/grab_past_the_end.trap               a position with nothing there is an error, not nil: nil could be a value someone stacked; exits 70
+tests/lab5/errors/runtime/has_not_strings.trap                 Arguments to has must be two strings; exits 70
+tests/lab5/errors/runtime/locals_end_with_call.trap            a parameter and a hold inside a motion both end with the call; exits 70
+tests/lab5/errors/runtime/locked_assign.trap                   Can't assign to locked 'x'; exits 70
+tests/lab5/errors/runtime/locked_assign_from_motion.trap       assigning to a locked binding from inside a call is refused; exits 70
+tests/lab5/errors/runtime/locked_redeclare.trap                a second declaration of a locked name in its own scope is refused; exits 70
+tests/lab5/errors/runtime/locked_redeclare_as_motion.trap      Can't redeclare locked 'go'; exits 70
+tests/lab5/errors/runtime/logical_right_operand_error.trap     short-circuiting skips the right operand only when the left one settles the answer; exits 70
+tests/lab5/errors/runtime/native_arity.trap                    a native's argument count is checked before it runs, so no input is read; exits 70
+tests/lab5/errors/runtime/no_dynamic_scope.trap                scope is static: a motion cannot see the locals of whoever called it; exits 70
+tests/lab5/errors/runtime/no_quiet_conversion.trap             joining a number onto a string still needs sayit. + never converts by itself; exits 70
+tests/lab5/errors/runtime/out_of_gas.trap                      a loop that forgot to change its condition ends with an error instead of hanging; exits 70
+tests/lab5/errors/runtime/out_of_gas_default.trap              with no gas(...) at all, the default tank still ends a loop that never would; exits 70
+tests/lab5/errors/runtime/out_of_gas_empty_spin.trap           an empty body still costs a step a pass, and so does every condition check; exits 70
+tests/lab5/errors/runtime/out_of_gas_keeps_output.trap         what was printed before the tank ran dry stays printed; exits 70
+tests/lab5/errors/runtime/out_of_gas_line.trap                 an empty tank is reported on the line of the step that found it empty; exits 70
+tests/lab5/errors/runtime/out_of_gas_line_after_call.trap      after a call returns, the next step is charged to the caller's line, not the callee's; exits 70
+tests/lab5/errors/runtime/out_of_gas_nested.trap               the inner loop's passes come out of the one tank, so nesting multiplies the cost; exits 70
+tests/lab5/errors/runtime/out_of_gas_recursion.trap            calls draw from the same tank, so recursion runs dry like a loop; exits 70
+tests/lab5/errors/runtime/put_past_the_end.trap                put only replaces, so a position past the end is an error; exits 70
+tests/lab5/errors/runtime/sayit_arity.trap                     Expected 1 arguments but got 2; exits 70
+tests/lab5/errors/runtime/size_not_a_string.trap               Argument to size must be a string or a stash; exits 70
+tests/lab5/errors/runtime/slice_backwards.trap                 Can't slice 3 to 1 from a string of 4 characters; exits 70
+tests/lab5/errors/runtime/slice_negative.trap                  Slice positions must be whole numbers; exits 70
+tests/lab5/errors/runtime/slice_not_a_string.trap              First argument to slice must be a string; exits 70
+tests/lab5/errors/runtime/slice_not_whole.trap                 1.5 names no position, and is not rounded to one; exits 70
+tests/lab5/errors/runtime/slice_past_the_end.trap              a position past the end is an error, not cut down to fit; exits 70
+tests/lab5/errors/runtime/stack_arity.trap                     Expected 2 arguments but got 1; exits 70
+tests/lab5/errors/runtime/stack_not_a_stash.trap               First argument to stack must be a stash; exits 70
+tests/lab5/errors/runtime/stack_overflow.trap                  a motion that calls itself forever stops with Stack overflow instead of crashing; exits 70
+tests/lab5/errors/runtime/undefined_motion.trap                calling a name nothing has declared fails on the name, before any call is attempted; exits 70
+tests/lab5/errors/syntax/call_missing_paren.trap               Error at ';': Expect ')' after arguments; exits 65
+tests/lab5/errors/syntax/call_trailing_comma.trap              Error at ')': Expect expression; exits 65
+tests/lab5/errors/syntax/deal_fallback_needs_a_block.trap      Expect '{' after nah; exits 65
+tests/lab5/errors/syntax/deal_needs_a_block.trap               a deal is a group of changes, so it takes a block; exits 65
+tests/lab5/errors/syntax/duplicate_parameter.trap              a call binds every parameter in one scope, so the second a would silently replace the first; exits 65
+tests/lab5/errors/syntax/invalid_assignment_call.trap          a call produces a value, not a place to store one; exits 65
+tests/lab5/errors/syntax/locked_missing_name.trap              Expect variable name; exits 65
+tests/lab5/errors/syntax/locked_missing_value.trap             a locked name can never be assigned later, so it has to be declared with its value; exits 65
+tests/lab5/errors/syntax/logical_missing_operand.trap          Error at ';': Expect expression; exits 65
+tests/lab5/errors/syntax/lone_ampersand.trap                   the logical operators only exist doubled, so one & is not a token at all; exits 65
+tests/lab5/errors/syntax/lone_pipe.trap                        Unexpected character '|' on line 1; exits 65
+tests/lab5/errors/syntax/motion_header_recovery.trap           a broken motion header is reported once and its body is skipped; exits 65
+tests/lab5/errors/syntax/motion_keyword_as_name.trap           Error at 'spin': Expect motion name; exits 65
+tests/lab5/errors/syntax/motion_missing_body.trap              the body has to be a block, even when it is a single statement; exits 65
+tests/lab5/errors/syntax/motion_missing_name.trap              Error at '(': Expect motion name; exits 65
+tests/lab5/errors/syntax/motion_missing_paren.trap             Error at '{': Expect '(' after motion name; exits 65
+tests/lab5/errors/syntax/motion_unclosed_body.trap             Error at end: Expect '}' after block; exits 65
+tests/lab5/errors/syntax/nesting_call_arguments_over_limit.trap 10001 calls nested as arguments; the spittin in front must not print; exits 65
+tests/lab5/errors/syntax/nesting_call_chain_over_limit.trap    10001 calls chained on one callee; the spittin in front must not print; exits 65
+tests/lab5/errors/syntax/parameter_not_a_name.trap             Error at '1': Expect parameter name; exits 65
+tests/lab5/errors/syntax/parameters_missing_comma.trap         Error at 'b': Expect ')' after parameters; exits 65
+tests/lab5/errors/syntax/pause_in_motion_inside_spin.trap      a motion's body is not inside the spin its declaration sits in; exits 65
+tests/lab5/errors/syntax/pause_missing_semicolon.trap          Expect ';' after pause; exits 65
+tests/lab5/errors/syntax/pause_outside_spin.trap               Can't use 'pause' outside a spin; exits 65
+tests/lab5/errors/syntax/recovery_at_motion.trap               recovery resumes at motion and at typeshi after a missing semicolon, so each still parses; exits 65
+tests/lab5/errors/syntax/typeshi_missing_semicolon.trap        Error at '}': Expect ';' after typeshi value; exits 65
+tests/lab5/errors/syntax/typeshi_outside_motion.trap           there is no call for a top-level typeshi to end, so the file is rejected before it runs; exits 65
+tests/lab5/functions/closures.trap                             a returned motion keeps its scope alive; two counters from one factory count separately; each loop pass captures its own hold
+tests/lab5/functions/declare_and_call.trap                     a motion is declared once and runs each time it is called
+tests/lab5/functions/first_class.trap                          a motion is a value: it prints, binds to other names, and compares by identity
+tests/lab5/functions/fresh_locals.trap                         a local starts over on every call: nothing a call did to its own hold is left for the next
+tests/lab5/functions/parameters.trap                           each argument is bound to the parameter in the same position
+tests/lab5/functions/recursion.trap                            a motion can call itself: its name is bound in the scope its body reads from
+tests/lab5/functions/results.trap                              typeshi hands a value back, and the call expression produces it
+tests/lab5/functions/static_scope.trap                         a motion reads names from where it was declared, not from where it was called
+tests/lab5/functions/typeshi_unwinds.trap                      typeshi ends the whole call from inside a spin, a block, and an ong
+tests/lab5/gas/default_tank.trap                               a program that never mentions gas runs on the default 20,000,000-step tank
+tests/lab5/gas/gas_left.trap                                   gas(n) gives exactly n steps; a statement and a call each cost one
+tests/lab5/gas/loop_cost.trap                                  a spin costs a step for itself, one for every condition check, and the steps of its body
+tests/lab5/gas/shared_tank.trap                                loops in a row, nested loops, and calls all draw from one tank
+tests/lab5/gas/unlimited.trap                                  gas(nil) takes the limit away, on purpose and in plain sight. gas_left() is then nil
+tests/lab5/locked/locked.trap                                  a locked binding reads like any other
+tests/lab5/locked/shadowing.trap                               locking locks one binding: an inner block or a parameter can still have its own
+tests/lab5/logical/conditions.trap                             the logical operators as conditions, which is where they are mostly used
+tests/lab5/logical/operands.trap                               || gives back its left operand when that is truthy, and its right operand otherwise
+tests/lab5/logical/precedence.trap                             && binds tighter than ||
+tests/lab5/logical/short_circuit.trap                          the right operand is skipped once the left one settles the answer
+tests/lab5/natives/digits.trap                                 digits turns a string that spells a number into that number
+tests/lab5/natives/has.trap                                    has(text, part) is whether part appears anywhere in text
+tests/lab5/natives/sayit.trap                                  sayit turns any value into the text spittin would show
+tests/lab5/natives/size.trap                                   size counts the characters in a string
+tests/lab5/natives/slice.trap                                  slice(text, from, to) is the characters from position from up to, not including, to
+tests/lab5/natives/spill_is_a_value.trap                       spill is an ordinary global: it prints, binds, compares, and can be shadowed
+tests/lab5/nesting/call_arguments_at_limit.trap                10000 calls nested as arguments, exactly the limit
+tests/lab5/nesting/call_chain_at_limit.trap                    10000 calls chained on one callee, exactly the limit
+tests/lab5/receipts/arity.trap                                 a wrong count shows the call as it was made
+tests/lab5/receipts/bad_limits.trap                            Receipt limits must be whole numbers or nil; exits 70
+tests/lab5/receipts/deal.trap                                  a deal with no fallback that was run back is a place in the trail
+tests/lab5/receipts/depth.trap                                 depth caps how many places of the trail are shown, and says how many were left out
+tests/lab5/receipts/given.trap                                 the receipt shows what each call was given, not what its parameters held when it failed
+tests/lab5/receipts/native.trap                                a failed native call shows the call and its arguments
+tests/lab5/receipts/no_limits.trap                             nil means no limit, so nothing is cut
+tests/lab5/receipts/recursion.trap                             deep recursion repeats one place in the trail, so the repeats collapse into one line
+tests/lab5/receipts/self_stash.trap                            a stash that holds itself shows [...] there instead of printing forever
+tests/lab5/receipts/spin.trap                                  a spin the error broke out of is a place in the trail too, which is where gas went
+tests/lab5/receipts/started_inside.trap                        a motion that turned receipts on partway through is listed, with its arguments marked as not kept
+tests/lab5/receipts/started_inside_no_params.trap              with no parameters there was nothing to keep, so the motion is listed as usual
+tests/lab5/receipts/top_level.trap                             an error with nothing to add still says where it was
+tests/lab5/receipts/trail.trap                                 a receipt shows the failed operation with its values, then each motion the error left
+tests/lab5/receipts/type_error.trap                            strings keep their quotes, so "5" and 5 look different
+tests/lab5/receipts/unary.trap                                 a failed unary operator shows its operand; exits 70
+tests/lab5/receipts/width.trap                                 width caps how much of each value is shown, and says how much was left out
+tests/lab5/repetition/body_forms.trap                          the body is any one statement, so the braces are optional
+tests/lab5/repetition/compound_condition.trap                  with && a loop stops as soon as either side fails
+tests/lab5/repetition/nested.trap                              a spin inside a spin: the inner loop starts over on every pass of the outer one
+tests/lab5/repetition/pause.trap                               pause ends the nearest spin, and the statement after that spin runs next
+tests/lab5/repetition/pause_in_motion.trap                     a pause ends the spin, not the call: the statements after the spin still run
+tests/lab5/repetition/pause_nested.trap                        a pause ends only the spin it sits in. the outer spin carries on with its next pass
+tests/lab5/repetition/spin.trap                                spin re-tests its condition before every pass and stops when it is false
+tests/lab5/repetition/spin_zero.trap                           the condition is tested before the first pass, so a false condition runs the body zero times
+tests/lab5/stash/basics.trap                                   stash, stack, grab, put, and size, and how a stash prints
+tests/lab5/stash/nested.trap                                   a stash can hold stashes
+tests/lab5/stash/shared.trap                                   a stash is shared, not copied: a second name holds the same stash
+tests/lab5/stash/walk.trap                                     a spin walks a stash by position, from 0 up to its size
 ```
 
 Run locally with:
