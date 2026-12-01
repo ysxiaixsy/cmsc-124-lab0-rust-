@@ -86,13 +86,14 @@ impl RuntimeError {
         }
     }
 
-    // records what failed. the innermost operation wins: an error that already says what
-    // failed keeps it on the way out
+    // marks an error no deal may catch, such as running out of gas
     pub fn fatal(mut self) -> Self {
         self.fatal = true;
         self
     }
 
+    // records what failed. the innermost operation wins: an error that already says what
+    // failed keeps it on the way out
     pub fn with_failed(mut self, failed: Failed) -> Self {
         if self.failed.is_none() {
             self.failed = Some(Box::new(failed));
