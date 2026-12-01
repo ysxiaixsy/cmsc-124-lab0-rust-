@@ -2,6 +2,7 @@ use std::io;
 use std::rc::Rc;
 
 use crate::environment::Environment;
+use crate::receipt::Limits;
 use crate::runtime::Runtime;
 use crate::value::{Native, Stash, Value};
 
@@ -30,6 +31,7 @@ const NATIVES: &[Native] = &[
     native!(put, 3),
     native!(gas, 1),
     native!(gas_left, 0),
+    native!(receipts, 2),
 ];
 
 // the global scope a program starts in: empty except for the natives, which are bound before
@@ -226,4 +228,22 @@ fn gas_left(runtime: &mut Runtime, _arguments: &[Value]) -> Result<Value, String
         Some(left) => Value::Number(left as f64),
         None => Value::Nil,
     })
+}
+
+// receipts(depth, width): from here on, a runtime error also prints its receipt: what failed
+// and with which values, then the motions and spins it passed through. depth is how many of
+// those places to show and width how many characters of each value; nil means no limit. it can
+// be called again to change the limits, and it lasts until the program ends
+fn receipts(runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
+    let limit = |value: &Value| match value {
+        Value::Nil => Ok(None),
+        limit => position(limit)
+            .map(Some)
+            .ok_or_else(|| "Receipt limits must be whole numbers or nil.".to_string()),
+    };
+    runtime.receipts = Some(Limits {
+        depth: limit(&arguments[0])?,
+        width: limit(&arguments[1])?,
+    });
+    Ok(Value::Nil)
 }

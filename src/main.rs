@@ -6,6 +6,7 @@ mod gas;
 mod natives;
 mod parser;
 mod printer;
+mod receipt;
 mod runtime;
 mod tokenizer;
 mod tokens;

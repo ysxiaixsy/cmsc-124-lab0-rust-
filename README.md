@@ -370,6 +370,43 @@ This prints `0` until the tank runs dry, then reports `Out of gas (100 steps).` 
 Without the `gas(100);` line the same program prints `0` for about a second on the default
 tank and then stops the same way.
 
+### Receipts
+
+An error message says what went wrong and on which line. A receipt also shows what actually
+happened: the operation that failed with the values it was given, and every motion and `spin`
+the error passed through on its way out. A program asks for receipts itself, with one line:
+
+```
+receipts(5, 40);
+motion split_bill(total, count) {
+  typeshi total / count;
+}
+motion settle() {
+  hold guests = 0;
+  typeshi split_bill(90, guests);
+}
+settle();
+```
+
+```
+[line 3] Runtime error: Division by zero.
+  receipt:
+    90 / 0
+    in split_bill(total = 90, count = 0), called from line 7
+    in settle(), called from line 9
+```
+
+- Off by default. Without a `receipts(...)` call, errors look exactly as they always have, so the run contract and every earlier test are unchanged. It takes effect from the line that calls it, so it belongs at the top. A syntax error never gets a receipt, because nothing ran.
+- `receipts(depth, width)`: `depth` is how many places of the trail to show, innermost first, and `width` is how many characters of each value. `nil` means no limit for either. It can be called again to change the limits.
+- The first line is the operation that failed, with its values: `90 / 0`, `"5" + 1`, `-"text"`, or a call such as `add(1)` or `grab([10], 5)`. Strings keep their quotes, so `"5"` and `5` look different. Errors that aren't an operation, such as an undefined name, have no such line.
+- Then one line per place the error left: `in name(param = value, ...), called from line N` for a motion, showing what the call was given rather than what its parameters held when it failed, and `in spin at line N` for a loop. A loop that runs out of gas shows up here, which says where the steps went.
+- Nothing is cut silently. A long string shows as `"abcdefgh…" (26 characters)`, a big stash as `[0, 1, 2, 3, … 36 more]`, a stash that holds itself as `[...]` at that point, and a trail longer than `depth` ends with `… 2 more`. Deep recursion repeats one place, so the repeats collapse into one line: `in countdown(n = 0), called from line 4 (repeated 49 more times)`.
+- A motion that was already running when `receipts(...)` was called is still listed. Its arguments were bound before receipts started, so they weren't kept, and the line says so: `in outer(arguments not kept), called from line 8`.
+- An error with nothing to add says `at the top level, outside any motion or spin`.
+- The receipt goes to standard error, under the error line, like every diagnostic. To keep one, redirect it: `./run shop.trap 2> receipt.txt`.
+- A receipt costs nothing until a program asks for one. After that, each call copies its arguments so the receipt can show them.
+- In the REPL each line is its own program, so `receipts(...)` lasts for that line.
+
 ## Native functions
 
 
@@ -387,6 +424,7 @@ tank and then stops the same way.
 | `put` | a stash, a position, then any value | `nil` | Replaces the value at a position that already holds one. It never grows the stash, so a wrong position is an error instead of a gap; `stack` is the only way to add. |
 | `gas` | a whole number of steps, or `nil` | `nil` | Gives the program exactly that many steps from here on, or no limit with `nil`. Only once per program: a second call is `Gas was already set on line 2.` Anything else is `Gas must be a whole number of steps or nil.` See Gas under Semantics. |
 | `gas_left` | none | a number, or `nil` | The steps still in the tank, or `nil` when the program runs without a limit. |
+| `receipts` | two whole numbers, or `nil` for either | `nil` | From here on, a runtime error also prints its receipt: the failed operation with its values, then the motions and spins it passed through. The first number caps how many places are shown, the second how many characters of each value; `nil` is no limit. Anything else is `Receipt limits must be whole numbers or nil.` See Receipts under Semantics. |
 
 ```
 hold total = 0;
@@ -457,7 +495,7 @@ Syntax errors from `--parse` name the line and the token where parsing failed, o
 [line 1] Error at ';': Expect '=' after locked name.
 ```
 
-Runtime errors name the line and stop the program:
+Runtime errors name the line and stop the program. A program that called `receipts(...)` also gets a receipt under the error; see Receipts under Semantics.
 
 ```
 [line 3] Runtime error: Expected 2 arguments but got 1.
@@ -721,6 +759,8 @@ guess `var`, but this tradeoff is worth it because personality creates identity.
 - Parser recovery stops at semicolons and before `hold`, `locked`, `motion`, `typeshi`, `pause`, `spittin`, `{`, and `}`. A missing semicolon before a statement that begins with an expression still hides any error in that statement, because nothing marks where it starts. The body of a motion with a malformed header is skipped, so errors inside it are not reported until the header is fixed.
 - A function and the scope it was declared in refer to each other, and scopes are reference-counted, so a function declared inside a block or a call keeps that scope's memory until the program exits. A loop that declares a function on every pass grows memory with every pass. A stash stacked into itself, directly or through another stash, is never freed for the same reason.
 - The call depth limit is a share of the host stack rather than a fixed number of calls, so the deepest recursion a program can reach differs between builds and platforms.
+- A receipt shows values, not the source text of the expression that failed: `total / count` appears as `90 / 0`.
+- Receipts can't be turned off again once a program has turned them on; `receipts(...)` only changes the limits.
 - The default gas tank is a fixed number of steps, not a time limit, so how long a stuck program runs before it stops depends on the machine and on how much each step does. A program that genuinely needs more than 20,000,000 steps has to say so with `gas(nil)` or a bigger `gas(n)`.
 - A REPL line is a complete program, so a block must open and close on one line.
 - Expressions can nest at most 10,000 levels. The `tests/lab3/nesting/` and `nesting_*_over_limit` tests are written against that exact number, so changing it means regenerating them.
@@ -734,7 +774,7 @@ guess `var`, but this tradeoff is worth it because personality creates identity.
 | Lab 2 | Drafted the expression grammar. `==` and `!=` now bind looser than `<`, `<=`, `>`, and `>=` (they shared one precedence level in Lab 1), and `!` and unary `-` sit at the tightest level. The whole ladder is now parsed. Expression statements end with semicolons; newlines are whitespace, so expressions and groups can span lines and multiple statements can share one line. Multiline string values print with escaped line breaks. Parser recovery proceeds at semicolons or EOF. |
 | Lab 3 | Expressions evaluate. Runtime values are numbers, strings, booleans, and `nil`. Only `cap` and `nil` are falsey. There is no implicit coercion: mixed types are a runtime error, `1 == "1"` is `cap` rather than an error, and division by zero is an error rather than infinity. Runtime errors exit `70`. `--eval` prints every expression statement's value. |
 | Lab 4 | Programs run. Plain `./run <file>` executes and only `spittin` writes to stdout. `hold` creates bindings and `=` updates them without ever creating one, so a misspelled name is an error. Blocks bring nested static scopes and shadowing. Parser recovery resumes before statement keywords as well as after semicolons. Expressions and blocks nest at most 10,000 levels. |
-| Lab 5 | Control flow and functions. `ong`/`wait`/`nah` choose, `spin` repeats, and `pause` ends the nearest `spin`. `&&` and `||` short-circuit and produce the deciding operand. `motion` declares a function, calls are a postfix on any expression, `typeshi` returns, and functions are values with closures over static scope. `locked` declares a binding that can't be assigned or redeclared. Environments became reference-counted. Natives: `spill`, `digits`, `sayit`, `size`, `slice`, `has`, and the stash natives `stash`, `stack`, `grab`, and `put`, which bring the first value that can change after it is made. Every program runs on a tank of gas, so no loop or recursion runs forever; `gas` and `gas_left` set and read it. |
+| Lab 5 | Control flow and functions. `ong`/`wait`/`nah` choose, `spin` repeats, and `pause` ends the nearest `spin`. `&&` and `||` short-circuit and produce the deciding operand. `motion` declares a function, calls are a postfix on any expression, `typeshi` returns, and functions are values with closures over static scope. `locked` declares a binding that can't be assigned or redeclared. Environments became reference-counted. Natives: `spill`, `digits`, `sayit`, `size`, `slice`, `has`, and the stash natives `stash`, `stack`, `grab`, and `put`, which bring the first value that can change after it is made. Every program runs on a tank of gas, so no loop or recursion runs forever; `gas` and `gas_left` set and read it. A program can call `receipts` to have each runtime error show what failed, with its values, and the trail of motions and spins out of it. |
 
 ### Lab 3 Week 2 progress
 
