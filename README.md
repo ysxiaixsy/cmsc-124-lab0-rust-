@@ -56,6 +56,7 @@ Exit codes: `0` when the file is accepted, `65` when it is rejected before runni
 | `pause` | break |
 | `typeshi` | return |
 | `deal` | a block that happens completely or not at all |
+| `we out` | a deal's fallback, if it fell through |
 | `spittin` | print |
 | `nil` | absence of a value |
 | `cap` | boolean false |
@@ -178,7 +179,7 @@ ongStatement        → "ong" "(" expression ")" statement
                       ( "wait" "(" expression ")" statement )* ( "nah" statement )?
 spinStatement       → "spin" "(" expression ")" statement
 pauseStatement      → "pause" ";"
-dealStatement       → "deal" block ( "nah" block )?
+dealStatement       → "deal" block ( "we" "out" block )?
 returnStatement     → "typeshi" expression? ";"
 printStatement      → "spittin" expression ";"
 expressionStatement → expression ";"
@@ -208,7 +209,7 @@ primary    → NUM | DEC | STRING | "nocap" | "cap" | "nil" | IDENTIFIER | "(" e
 - **Calls:** a call is a postfix on any primary, and the rule loops, so a call's result can be called in turn: `f(1)(2)`. Calls bind tighter than unary operators, so `-f(x)` negates the result. An argument is any expression, including an assignment. A call is not an assignment target: `f() = 1;` is rejected with exit `65`.
 - **`typeshi`** takes an optional expression and is only legal inside a motion body. Anywhere else, including a block or a loop at the top level, is a syntax error, so the file is rejected before it runs.
 - **`pause`** is only legal inside a `spin` body, at any depth of blocks and `ong`s within it. A motion body starts with no loops around it, even when the `motion` declaration itself sits inside a `spin`, because a `pause` in the body would run during a call, not during that loop. Anywhere else is the syntax error `Can't use 'pause' outside a spin.`, exit `65`.
-- **`deal`** takes a block, and optionally `nah` and a second block as its fallback. Both must be blocks, because a deal is about a group of changes: `deal x = 2;` is the syntax error `Expect '{' after deal.` and `deal { } nah spittin x;` is `Expect '{' after nah.`, both exit `65`. `nah` here is the same keyword that ends an `ong` chain; after a deal it means "if the deal fell through."
+- **`deal`** takes a block, and optionally `we out` and a second block as its fallback. Both must be blocks, because a deal is about a group of changes: `deal x = 2;` is the syntax error `Expect '{' after deal.` and `deal { } we out spittin x;` is `Expect '{' after we out.`, both exit `65`. `we` and `out` are not keywords: they scan as ordinary names, and the parser reads them as the fallback only when the two appear together right after a deal's block, where two names in a row couldn't start a statement anyway. Both stay free to use as names everywhere else.
 - **`locked`** declares like `hold`, but the value is required: a locked name can never be assigned later, so one declared without a value would be stuck at `nil`. `locked x;` is the syntax error `Expect '=' after locked name.`, exit `65`.
 - The rules go from loosest-binding (`assignment`) to tightest (`primary`), and each rule only calls the one below it. That is what makes `!` bind tighter than `==`: `!nocap == cap` parses as `(== (! nocap) cap)`.
 - The `( ... )*` loops make every binary operator left-associative: `1 != 2 != 3` parses as `(!= (!= 1.0 2.0) 3.0)`.
@@ -235,7 +236,7 @@ The program root is not printed as a wrapper. The printer visits its statement c
 That is the output for `(1 == 2) != !cap`.
 
 - One line per statement, in prefix form: the operator comes first, then its operands.
-- Statements with a keyword lead with it: `(spittin 1.0)`, `(hold x 1.0)`, and `(hold x)` when there is no initializer. `locked x = 1;` prints as `(locked x 1.0)` and `pause;` as `(pause)`. A deal prints its body and fallback as blocks: `deal { hold x = 1; } nah { spittin 2; }` prints as `(deal (block (hold x 1.0)) (block (spittin 2.0)))`, and `deal {}` as `(deal (block))`.
+- Statements with a keyword lead with it: `(spittin 1.0)`, `(hold x 1.0)`, and `(hold x)` when there is no initializer. `locked x = 1;` prints as `(locked x 1.0)` and `pause;` as `(pause)`. A deal prints its body and fallback as blocks: `deal { hold x = 1; } we out { spittin 2; }` prints as `(deal (block (hold x 1.0)) (block (spittin 2.0)))`, and `deal {}` as `(deal (block))`.
 - Names print bare, and assignment prints as an operator: `(= x (+ x 1.0))`.
 - A block prints on one line with its statements in order: `{ hold x = 1; spittin x; }` prints as `(block (hold x 1.0) (spittin x))`, and `{}` prints as `(block)`.
 - A motion prints its name, its parameters in their own parentheses, and its body as a block: `motion add(a, b) { typeshi a + b; }` prints as `(motion add (a b) (block (typeshi (+ a b))))`. With no parameters the slot stays, as `()`. A bare `typeshi;` prints as `(typeshi)`.
@@ -423,7 +424,7 @@ hold savings = 0;
 deal {
   wallet = wallet - 50;
   savings = savings + 50 / 0;
-} nah {
+} we out {
   spittin "transfer failed, nothing changed";
 }
 spittin wallet;
@@ -434,7 +435,7 @@ This prints `transfer failed, nothing changed`, `100`, and `0`.
 
 - If the body finishes, every change it made stays and the fallback never runs. A `typeshi` or `pause` inside it counts as finishing, and passes up as it would from any block.
 - If anything in the body fails, everything the deal could have changed is put back, and the fallback runs instead. The program carries on.
-- With no `nah`, the deal is still put back, and then the error carries on as usual. In a file that ends the program; in the REPL the session keeps the values from before the deal.
+- With no `we out`, the deal is still put back, and then the error carries on as usual. In a file that ends the program; in the REPL the session keeps the values from before the deal.
 - How it's put back: before the body runs, the deal takes a snapshot of everything it can reach, and on a failure it writes the snapshot back. Code inside a deal can only change what it can name: the scopes around it out to the globals, the scope each function in them was declared in, and the contents of each stash, stashes inside stashes included. So that is what the snapshot copies. A closure's private counter and a stash's contents both come back. The copies go back into the same scopes and stashes, never new ones, so every name and closure that pointed at them still does, and a stash is still `==` to every other name for it. Anything made during the deal is simply dropped, because once the old values are back nothing outside the deal points at it. The snapshot idea was sir Ren's suggestion.
 - What can't be put back, by design: output already printed by `spittin` stays printed, a line already read by `spill` stays read, and gas used inside a failed deal isn't given back, because that work really happened. These are the same limits a database transaction has: it can undo its data, not an email it already sent.
 - Running out of gas is never caught. The deal is put back as for any failure, but the fallback doesn't run and the error carries on, so not even an empty fallback can make a program that ran dry end as if it had finished. A stack overflow, on the other hand, is caught like any other error: by the time the deal sees it every call has already returned, so carrying on is safe.
@@ -716,6 +717,7 @@ tests/lab5/deal/nested.trap                                      an inner failur
 tests/lab5/deal/reach.trap                                       a closure counter and a stash go back too, and the stash is still the same stash
 tests/lab5/deal/stack_overflow.trap                              a stack overflow is caught: the deal is put back and its fallback runs
 tests/lab5/deal/transfer.trap                                    a transfer that fails halfway is put back and the fallback runs; a successful deal keeps its changes
+tests/lab5/deal/we_out_names.trap                                we and out are still names; only the pair after a deal's block is its fallback
 tests/lab5/errors/runtime/argument_error_first.trap              the arguments run before the callee is checked, so the error inside one is what is reported; exits 70
 tests/lab5/errors/runtime/arity_too_few.trap                     a missing argument is not filled with nil; exits 70
 tests/lab5/errors/runtime/arity_too_many.trap                    a spare argument is not dropped, and the body never starts; exits 70
@@ -725,7 +727,7 @@ tests/lab5/errors/runtime/call_reports_opening_line.trap         a failed call r
 tests/lab5/errors/runtime/called_before_declaration.trap         a declaration binds its name when it runs, so a call above it finds nothing yet; exits 70
 tests/lab5/errors/runtime/deal_empty_fallback_out_of_gas.trap    running out of gas is final: an empty fallback cannot turn it into a clean exit; exits 70
 tests/lab5/errors/runtime/deal_out_of_gas.trap                   gas used inside a failed deal isn't given back, so an endless deal can't run its fallback; exits 70
-tests/lab5/errors/runtime/deal_without_fallback.trap             with no nah, a failed deal is still put back, and then the error carries on; exits 70
+tests/lab5/errors/runtime/deal_without_fallback.trap             with no we out, a failed deal is still put back, and then the error carries on; exits 70
 tests/lab5/errors/runtime/digits_arity.trap                      Expected 1 arguments but got 0; exits 70
 tests/lab5/errors/runtime/digits_not_a_string.trap               digits takes a string or nil, and anything else is a type error; exits 70
 tests/lab5/errors/runtime/error_inside_motion.trap               an error inside a motion stops the whole program and reports its own line; exits 70
@@ -767,7 +769,7 @@ tests/lab5/errors/runtime/stack_overflow.trap                    a motion that c
 tests/lab5/errors/runtime/undefined_motion.trap                  calling a name nothing has declared fails on the name, before any call is attempted; exits 70
 tests/lab5/errors/syntax/call_missing_paren.trap                 Error at ';': Expect ')' after arguments; exits 65
 tests/lab5/errors/syntax/call_trailing_comma.trap                Error at ')': Expect expression; exits 65
-tests/lab5/errors/syntax/deal_fallback_needs_a_block.trap        Expect '{' after nah; exits 65
+tests/lab5/errors/syntax/deal_fallback_needs_a_block.trap        Expect '{' after we out; exits 65
 tests/lab5/errors/syntax/deal_needs_a_block.trap                 a deal is a group of changes, so it takes a block; exits 65
 tests/lab5/errors/syntax/duplicate_parameter.trap                a call binds every parameter in one scope, so the second a would silently replace the first; exits 65
 tests/lab5/errors/syntax/invalid_assignment_call.trap            a call produces a value, not a place to store one; exits 65
