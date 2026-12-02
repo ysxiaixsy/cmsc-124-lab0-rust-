@@ -34,6 +34,10 @@
 //   orders refused: 6
 //   gas spent: 3147 steps
 
+// the day runs on a tank it sets for itself, so what it cost doesn't depend on the default
+locked tank = 1000000;
+gas(tank);
+
 locked stall = "the plug";
 locked limit = 10;
 
@@ -226,5 +230,5 @@ spin (i < size(items)) {
 spittin "stock left: " + left;
 spittin "orders refused: " + sayit(refused);
 
-// every program runs on a tank of 20,000,000 steps, so the day's cost is what's gone from it
-spittin "gas spent: " + sayit(20000000 - gas_left()) + " steps";
+// the day's cost is what's gone from the tank it set at the top
+spittin "gas spent: " + sayit(tank - gas_left()) + " steps";
