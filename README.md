@@ -26,7 +26,8 @@ TrapScript is a small, dynamically typed scripting language written in internet 
 | `./run <file>` | Executes the program. Statements run in source order and only `spittin` writes to stdout; a bare expression statement is evaluated and its value discarded. |
 | `./run --tokenize <file>` | Scans the file and prints its token stream to stdout, or every lexical error to stderr. |
 | `./run --parse <file>` | Parses the file and prints each expression statement in prefix form, one line per statement, or every scan or syntax error to stderr. |
-| `./run --help` | Prints the supported command forms. |
+| `./run --help` | Prints the supported command forms, named the way the interpreter was started: `./run` in this repository, or the binary's own name when installed (for example `trapscript --help`). |
+| `./run --version` | Prints the version, `TrapScript 0.1.0`. |
 | `./run --eval <file>` | Evaluates the file and prints the value of **every** expression statement, the Lab 3 contract. Kept separate from plain `./run` so the Lab 3 tests stay meaningful now that a program speaks only through `spittin`. |
 | `./run` | Starts the evaluator REPL. Each input line is a complete program and must include a semicolon after every statement. Values print in statement order; errors report a diagnostic and return the prompt. Bindings persist across lines for the whole session, including after an error. End with Ctrl+Z then Enter on Windows, or Ctrl+D on Linux/macOS. |
 | `./run --tokenize` | Starts the scanner REPL. |
