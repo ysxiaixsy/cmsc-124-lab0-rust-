@@ -681,8 +681,8 @@ impl Parser {
 
     // skip past the failed statement to the next place a statement can begin: just after a
     // semicolon, or just before a token that starts a statement (`hold`, `locked`, `motion`,
-    // `typeshi`, `pause`, `spittin`, `{`) or ends a block (`}`). stopping before `}` is what lets the enclosing
-    // block still close.
+    // `ong`, `spin`, `deal`, `typeshi`, `pause`, `spittin`, `{`) or ends a block (`}`).
+    // stopping before `}` is what lets the enclosing block still close.
     // a delimiter already consumed by the failed production is also a recovery boundary
     fn synchronize(&mut self, statement_start: usize) {
         // a statement that failed on its very first token must still move past it, or a
@@ -701,6 +701,8 @@ impl Parser {
                 Tokentypes::Hold
                 | Tokentypes::Locked
                 | Tokentypes::Motion
+                | Tokentypes::Ong
+                | Tokentypes::Spin
                 | Tokentypes::Typeshi
                 | Tokentypes::Pause
                 | Tokentypes::Deal
