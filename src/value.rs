@@ -105,9 +105,27 @@ impl fmt::Display for Value {
     }
 }
 
+// hands a stash's items to `walk`, unless that stash is already being walked further out, in
+// which case it answers None and the caller shows [...] there. `open` holds the stashes being
+// walked right now, so a stash that holds itself is shown once rather than forever. printing
+// and receipts both walk stashes this way, so they agree on where a loop is cut
+pub fn walk_stash<R>(
+    stash: &Rc<Stash>,
+    open: &mut Vec<*const Stash>,
+    walk: impl FnOnce(&[Value], &mut Vec<*const Stash>) -> R,
+) -> Option<R> {
+    let address = Rc::as_ptr(stash);
+    if open.contains(&address) {
+        return None;
+    }
+    open.push(address);
+    let result = walk(&stash.items.borrow(), open);
+    open.pop();
+    Some(result)
+}
+
 // a stash prints as its items in brackets: [1, "two", nocap]. a string inside one keeps its
-// quotes, so ["1"] and [1] look different. `open` holds the stashes being printed right now,
-// so one that holds itself prints [...] at that point instead of printing forever
+// quotes, so ["1"] and [1] look different
 fn write_value(
     value: &Value,
     f: &mut fmt::Formatter<'_>,
@@ -122,23 +140,20 @@ fn write_value(
         Value::Function(function) => write!(f, "{function:?}"),
         Value::Native(native) => write!(f, "{native:?}"),
         Value::Stash(stash) => {
-            let address = Rc::as_ptr(stash);
-            if open.contains(&address) {
-                return write!(f, "[...]");
-            }
-            open.push(address);
-            write!(f, "[")?;
-            for (index, item) in stash.items.borrow().iter().enumerate() {
-                if index > 0 {
-                    write!(f, ", ")?;
+            let written = walk_stash(stash, open, |items, open| {
+                write!(f, "[")?;
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ", ")?;
+                    }
+                    match item {
+                        Value::String(text) => write!(f, "{text:?}")?,
+                        _ => write_value(item, f, open)?,
+                    }
                 }
-                match item {
-                    Value::String(text) => write!(f, "{text:?}")?,
-                    _ => write_value(item, f, open)?,
-                }
-            }
-            open.pop();
-            write!(f, "]")
+                write!(f, "]")
+            });
+            written.unwrap_or_else(|| write!(f, "[...]"))
         }
     }
 }

@@ -1,5 +1,5 @@
 use crate::error::{Failed, RuntimeError, Stop};
-use crate::value::{Stash, Value};
+use crate::value::{Stash, Value, walk_stash};
 
 // how much of a receipt to show, set by receipts(depth, width). None means no limit
 #[derive(Clone, Copy)]
@@ -150,13 +150,7 @@ fn preview_inner(value: &Value, width: Option<usize>, open: &mut Vec<*const Stas
                 _ => format!("{text:?}"),
             }
         }
-        Value::Stash(stash) => {
-            let address = std::rc::Rc::as_ptr(stash);
-            if open.contains(&address) {
-                return "[...]".to_string();
-            }
-            open.push(address);
-            let items = stash.items.borrow();
+        Value::Stash(stash) => walk_stash(stash, open, |items, open| {
             let mut text = String::from("[");
             for (index, item) in items.iter().enumerate() {
                 if let Some(width) = width
@@ -171,10 +165,10 @@ fn preview_inner(value: &Value, width: Option<usize>, open: &mut Vec<*const Stas
                 }
                 text.push_str(&preview_inner(item, width, open));
             }
-            open.pop();
             text.push(']');
             text
-        }
+        })
+        .unwrap_or_else(|| "[...]".to_string()),
         other => other.to_string(),
     }
 }
