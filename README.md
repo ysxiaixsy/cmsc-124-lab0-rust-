@@ -127,6 +127,7 @@ A higher number binds tighter. `&&` and `||` exist only doubled: a lone `&` or `
 - Empty statements are not supported: a bare or repeated semicolon is a syntax error. An empty program is accepted.
 - Block delimiters: curly braces `{}`
 - Grouping delimiters: parentheses `()`
+- A byte-order mark (U+FEFF) at the very start of a file or REPL line is skipped: it says how the text is encoded, not what it says. Notepad can save one, and Windows PowerShell adds one when it pipes text in. Anywhere else it is an unexpected character, like any other. `tests/lab1/whitespace/byte_order_mark.trap` and `tests/lab4/output/byte_order_mark.trap` cover it.
 
 ## Token output format
 
