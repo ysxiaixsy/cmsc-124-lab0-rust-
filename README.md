@@ -436,13 +436,13 @@ This prints `transfer failed, nothing changed`, `100`, and `0`.
 - If the body finishes, every change it made stays and the fallback never runs. A `typeshi` or `pause` inside it counts as finishing, and passes up as it would from any block.
 - If anything in the body fails, everything the deal could have changed is put back, and the fallback runs instead. The program carries on.
 - With no `we out`, the deal is still put back, and then the error carries on as usual. In a file that ends the program; in the REPL the session keeps the values from before the deal.
-- How it's put back: before the body runs, the deal takes a snapshot of everything it can reach, and on a failure it writes the snapshot back. Code inside a deal can only change what it can name: the scopes around it out to the globals, the scope each function in them was declared in, and the contents of each stash, stashes inside stashes included. So that is what the snapshot copies. A closure's private counter and a stash's contents both come back. The copies go back into the same scopes and stashes, never new ones, so every name and closure that pointed at them still does, and a stash is still `==` to every other name for it. Anything made during the deal is simply dropped, because once the old values are back nothing outside the deal points at it. The snapshot idea was sir Ren's suggestion.
+- How it's put back: while the body runs, every change it makes is written down in a journal along with the value it replaced: each `hold` or assignment, and each `stack` or `put` on a stash. On a failure the journal is undone newest first, so a variable or slot changed twice ends at the value it had before the deal. That covers everything a deal can reach, a closure's private counter and a stash's contents included. The old values go back into the same scopes and stashes, never new ones, so every name and closure that pointed at them still does, and a stash is still `==` to every other name for it. Anything made during the deal is simply dropped, because once the old values are back nothing outside the deal points at it. The first version took a snapshot of everything the deal could reach instead, which was sir Ren's suggestion; the journal puts back the same things and keeps that guarantee.
 - What can't be put back, by design: output already printed by `spittin` stays printed, a line already read by `spill` stays read, and gas used inside a failed deal isn't given back, because that work really happened. These are the same limits a database transaction has: it can undo its data, not an email it already sent.
 - Running out of gas is never caught. The deal is put back as for any failure, but the fallback doesn't run and the error carries on, so not even an empty fallback can make a program that ran dry end as if it had finished. A stack overflow, on the other hand, is caught like any other error: by the time the deal sees it every call has already returned, so carrying on is safe.
-- Deals nest. Each keeps its own snapshot, so an inner failure puts back only what the inner deal changed, and an outer failure puts back everything, including what an inner deal had kept.
+- Deals nest. An inner failure undoes only the inner deal's part of the journal. An inner deal that succeeds, or whose fallback runs, leaves its changes in the outer deal's part, so an outer failure puts back everything, including what an inner deal had kept.
 - The catching half is the host's own error handling: runtime errors already travel up as Rust `Result`s, and a deal matches its body's result instead of passing an error on.
 - With receipts on, a deal with no fallback that was run back appears in the trail as `in deal at line 5, run back`.
-- Cost: every deal copies everything it can reach, so a deal inside a long loop in a large program does a lot of copying. At TrapScript's scale that is not noticeable.
+- Cost: a deal pays only for what it changes, however much it could reach. Outside a deal nothing is written down at all.
 
 ## Native functions
 
@@ -1041,7 +1041,7 @@ fix a problem we could show. Gas exists because a `spin` that forgot to change i
 hang silently until someone noticed; now it ends with an error and a line. Receipts exist because an
 error said what went wrong but not with which values or how the program got there. Run it back (the `deal` block) exists
 because a block that failed halfway kept the half it finished, so the program looked as if half a
-transfer happened. Gas and Receipts were approved by our instructor, and the snapshot design behind deals
+transfer happened. Gas and Receipts were approved by our instructor, and the first, snapshot design behind deals
 was his suggestion. We left out taint tracking for input, contracts on functions, and declared side effects:
 each would have touched every operator or every call, and we preferred three finished features to six
 half-built ones. Each of the three has precedents (Ethereum's gas, tracebacks, database transactions),
