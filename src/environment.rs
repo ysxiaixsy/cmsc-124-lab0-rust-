@@ -26,6 +26,12 @@ struct Scope {
     enclosing: Option<Environment>,
 }
 
+impl Default for Environment {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Environment {
     // the global scope: it has nothing around it
     pub fn new() -> Self {
