@@ -611,6 +611,7 @@ tests/lab1/numbers/repeated_decimal_point_rejected.trap         second decimal p
 tests/lab1/identifiers/underscore_unicode_digit_and_case.trap  Unicode, underscores, digits, and case
 tests/lab1/identifiers/keyword_case_sensitive.trap              capitalized keyword remains an identifier
 tests/lab1/whitespace/tabs_and_crlf_line_counting.trap          tabs and CRLF preserve line numbers
+tests/lab1/whitespace/byte_order_mark.trap                      a byte-order mark at the start is skipped, not a token
 
 tests/lab2/expressions/literals.trap          every literal kind, one per line, including 1. and ""
 tests/lab2/expressions/equality.trap          == and != over booleans, numbers, and strings
@@ -671,6 +672,7 @@ tests/lab3/errors/syntax/nesting_right_operand_counts.trap a deep right operand 
 tests/lab4/output/hello.trap                                  spittin prints every value type
 tests/lab4/output/script_mode.trap                            bare expression values are discarded between spittin statements
 tests/lab4/output/silent_expressions.trap                     a file of bare expressions prints nothing
+tests/lab4/output/byte_order_mark.trap                        a file that starts with a byte-order mark still runs
 tests/lab4/bindings/hold_and_lookup.trap                      hold binds every value type; names read back alone and inside expressions
 tests/lab4/bindings/hold_without_initializer.trap             hold with no initializer holds nil until assigned
 tests/lab4/bindings/redeclaration.trap                        a later hold replaces the binding, and its initializer reads the old value
