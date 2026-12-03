@@ -1,0 +1,36 @@
+// an inner deal's fallback runs inside the outer deal, so an outer failure puts it back too
+hold x = 1;
+deal {
+  deal {
+    x = 2;
+    1 / 0;
+  } we out {
+    x = 3;
+  }
+  1 / 0;
+} we out {}
+spittin x; // expect: 1
+// changes go back newest first, so a slot written twice ends at the value it had before
+hold s = stash();
+stack(s, "a");
+deal {
+  put(s, 0, "b");
+  stack(s, "c");
+  put(s, 1, "d");
+  put(s, 0, "e");
+  deal {
+    stack(s, "f");
+  }
+  nil + 1;
+} we out {}
+spittin s; // expect: ["a"]
+// a deal that succeeds keeps every change, each time round a spin
+hold total = 0;
+hold i = 0;
+spin (i < 3) {
+  deal {
+    total = total + i;
+  }
+  i = i + 1;
+}
+spittin total; // expect: 3
