@@ -216,7 +216,7 @@ fn repl(stage: Stage) {
         }
 
         let mut line = String::new();
-        match io::stdin().read_line(&mut line) {
+        match natives::read_input_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {
                 // Trim only the line ending; spaces may belong to a string.
