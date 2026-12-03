@@ -930,9 +930,7 @@ One day at a sneaker stall, run from a file of orders. Each line is `restock <it
 `sell <item> <count>`, or `close`. The stall keeps its books in stashes, refuses anything it
 can't honestly do and says why, runs every sale as a `deal` so a sale that breaks halfway leaves
 no trace, and ends with the day's take, the best seller, what's left, and how much gas the day
-cost. Run it from the repository root in bash (Git Bash on Windows), feeding it the orders file.
-PowerShell's pipe adds a byte-order mark to the input, which turns the first order into one the
-stall doesn't recognize:
+cost. Run it from the repository root in bash (Git Bash on Windows), feeding it the orders file:
 
 ```
 ./run examples/hustle.trap < examples/orders.txt
