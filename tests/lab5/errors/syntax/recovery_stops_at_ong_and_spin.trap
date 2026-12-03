@@ -1,0 +1,4 @@
+1 + ong (2 +) {} // expect error: [line 1] Error at 'ong': Expect expression.
+// expect error: [line 1] Error at ')': Expect expression.
+1 + spin (3 +) {} // expect error: [line 3] Error at 'spin': Expect expression.
+// expect error: [line 3] Error at ')': Expect expression.
