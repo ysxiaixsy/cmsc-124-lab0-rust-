@@ -370,7 +370,8 @@ spin (i < 10) {
 }
 ```
 
-This prints `0` until the tank runs dry, then reports `Out of gas (100 steps).` on line 3.
+This prints `0` until the tank runs dry, then reports `Out of gas (100 steps).` on line 4, the
+`spittin` whose step found the tank empty.
 Without the `gas(100);` line the same program prints `0` for about a second on the default
 tank and then stops the same way.
 
