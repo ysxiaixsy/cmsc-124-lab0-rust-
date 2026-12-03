@@ -10,8 +10,9 @@ pub struct RuntimeError {
     pub line: usize,
     pub message: String,
     // the operation that failed, with the values it was given. kept as values rather than text
-    // so a receipt can decide later how much of each to show
-    pub failed: Option<Failed>,
+    // so a receipt can decide later how much of each to show. boxed, because it is by far the
+    // largest part of an error and most errors are passed along many times before it is read
+    pub failed: Option<Box<Failed>>,
     // every motion and spin the error passed through on its way out, innermost first. only
     // gathered when the program has asked for receipts, since it costs a copy of each call's
     // arguments
@@ -85,16 +86,17 @@ impl RuntimeError {
         }
     }
 
-    // records what failed. the innermost operation wins: an error that already says what
-    // failed keeps it on the way out
+    // marks the error as one no deal may catch
     pub fn fatal(mut self) -> Self {
         self.fatal = true;
         self
     }
 
+    // records what failed. the innermost operation wins: an error that already says what
+    // failed keeps it on the way out
     pub fn with_failed(mut self, failed: Failed) -> Self {
         if self.failed.is_none() {
-            self.failed = Some(failed);
+            self.failed = Some(Box::new(failed));
         }
         self
     }
