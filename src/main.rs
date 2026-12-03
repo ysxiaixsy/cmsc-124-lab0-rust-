@@ -45,7 +45,10 @@ enum Stage {
 }
 
 fn main() -> ExitCode {
-    let interpreter = match thread::Builder::new().stack_size(STACK_BYTES).spawn(run_cli) {
+    let interpreter = match thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(run_cli)
+    {
         Ok(interpreter) => interpreter,
         Err(error) => {
             eprintln!("Error: Failed to start the interpreter: {error}");

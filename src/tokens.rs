@@ -18,8 +18,8 @@ pub enum Tokentypes {
     Semicolon,
     Identifier,
     Not,
-    And,        // &&
-    Or,         // ||
+    And, // &&
+    Or,  // ||
     Slash,
     Star,
     Num,
@@ -30,17 +30,17 @@ pub enum Tokentypes {
     Nil,
 
     // keywords
-    Ong,        // if
-    Wait,       // else if
-    Nah,        // else
-    Spin,       // while / for
-    Hold,       // let/var
-    Locked,     // const
-    Spittin,    // print
-    Motion,     // function
-    Pause,      // break
-    Typeshi,    // return
-    Deal,       // all or nothing: run it back on failure
+    Ong,     // if
+    Wait,    // else if
+    Nah,     // else
+    Spin,    // while / for
+    Hold,    // let/var
+    Locked,  // const
+    Spittin, // print
+    Motion,  // function
+    Pause,   // break
+    Typeshi, // return
+    Deal,    // all or nothing: run it back on failure
 }
 
 #[derive(Debug, Clone)]
@@ -57,4 +57,3 @@ pub enum LiteralValue {
     String(String),
     Boolean(bool),
 }
-
