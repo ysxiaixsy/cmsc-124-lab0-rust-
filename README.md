@@ -26,7 +26,8 @@ TrapScript is a small, dynamically typed scripting language written in internet 
 | `./run <file>` | Executes the program. Statements run in source order and only `spittin` writes to stdout; a bare expression statement is evaluated and its value discarded. |
 | `./run --tokenize <file>` | Scans the file and prints its token stream to stdout, or every lexical error to stderr. |
 | `./run --parse <file>` | Parses the file and prints each expression statement in prefix form, one line per statement, or every scan or syntax error to stderr. |
-| `./run --help` | Prints the supported command forms. |
+| `./run --help` | Prints the supported command forms, named the way the interpreter was started: `./run` when started by the `run` script, which says so by setting `TRAPSCRIPT_COMMAND=./run`, and otherwise the binary's own file name, such as `trapscript` once installed or `cmsc-124-rust` after `cargo install --path .`. On Windows a trailing `.exe` is left off, since it isn't typed. |
+| `./run --version` | Prints `TrapScript` and the version in `Cargo.toml`, such as `TrapScript 0.1.0`. |
 | `./run --eval <file>` | Evaluates the file and prints the value of **every** expression statement, the Lab 3 contract. Kept separate from plain `./run` so the Lab 3 tests stay meaningful now that a program speaks only through `spittin`. |
 | `./run` | Starts the evaluator REPL. Each input line is a complete program and must include a semicolon after every statement. Values print in statement order; errors report a diagnostic and return the prompt. Bindings persist across lines for the whole session, including after an error. End with Ctrl+Z then Enter on Windows, or Ctrl+D on Linux/macOS. |
 | `./run --tokenize` | Starts the scanner REPL. |
@@ -127,6 +128,7 @@ A higher number binds tighter. `&&` and `||` exist only doubled: a lone `&` or `
 - Empty statements are not supported: a bare or repeated semicolon is a syntax error. An empty program is accepted.
 - Block delimiters: curly braces `{}`
 - Grouping delimiters: parentheses `()`
+- A byte-order mark (U+FEFF) at the very start of a file or REPL line is skipped: it says how the text is encoded, not what it says. Notepad can save one, and Windows PowerShell adds one when it pipes text in. Anywhere else it is an unexpected character, like any other. `tests/lab1/whitespace/byte_order_mark.trap` and `tests/lab4/output/byte_order_mark.trap` cover it.
 
 ## Token output format
 
@@ -370,7 +372,8 @@ spin (i < 10) {
 }
 ```
 
-This prints `0` until the tank runs dry, then reports `Out of gas (100 steps).` on line 3.
+This prints `0` until the tank runs dry, then reports `Out of gas (100 steps).` on line 4, the
+`spittin` whose step found the tank empty.
 Without the `gas(100);` line the same program prints `0` for about a second on the default
 tank and then stops the same way.
 
@@ -449,7 +452,7 @@ This prints `transfer failed, nothing changed`, `100`, and `0`.
 
 | Name | Arguments | Returns | Notes |
 |---|---|---|---|
-| `spill` | none | a string, or `nil` | Reads the next line of standard input and returns it without its line ending (`\n` or `\r\n`). Nothing else is trimmed, so an empty line is `""`. Returns `nil` once the input has run out. The result is always a string, even when the line spells a number. Input that is not valid UTF-8 is a runtime error, exit `70`. |
+| `spill` | none | a string, or `nil` | Reads the next line of standard input and returns it without its line ending (`\n` or `\r\n`). Nothing else is trimmed, so an empty line is `""`. A byte-order mark at the very start of the input is dropped, since Windows PowerShell adds one when it pipes text in; one later in the input is kept as part of the line. Returns `nil` once the input has run out. The result is always a string, even when the line spells a number. Input that is not valid UTF-8 is a runtime error, exit `70`. |
 | `digits` | one string, or `nil` | a number, or `nil` | Returns the number the string spells, or `nil` when it does not spell one. The spelling is the one number literals use (`42`, `3.14`, `1.`), with spaces around it ignored and a leading `-` allowed. So `.5`, `1e3`, `+5`, `1.2.3`, `12abc`, `inf`, and `""` are all `nil`. `digits(nil)` is `nil`, so `digits(spill())` is `nil` at the end of the input. Any other argument (a number, a boolean, a function) is the runtime error `Argument to digits must be a string.`, exit `70`. |
 | `sayit` | any value | a string | Returns the text `spittin` would print for the value: `sayit(10)` is `"10"`, `sayit(nocap)` is `"nocap"`, and a string comes back unchanged. This is the only way a number becomes text, so `"score: " + sayit(10)` works while `"score: " + 10` is still a runtime error. `digits(sayit(n))` is `n` again. |
 | `size` | a string or a stash | a number | The number of characters in a string (characters, not bytes, so `size("é")` is `1`), or the number of values in a stash. Anything else is `Argument to size must be a string or a stash.` |
@@ -608,6 +611,7 @@ tests/lab1/numbers/repeated_decimal_point_rejected.trap         second decimal p
 tests/lab1/identifiers/underscore_unicode_digit_and_case.trap  Unicode, underscores, digits, and case
 tests/lab1/identifiers/keyword_case_sensitive.trap              capitalized keyword remains an identifier
 tests/lab1/whitespace/tabs_and_crlf_line_counting.trap          tabs and CRLF preserve line numbers
+tests/lab1/whitespace/byte_order_mark.trap                      a byte-order mark at the start is skipped, not a token
 
 tests/lab2/expressions/literals.trap          every literal kind, one per line, including 1. and ""
 tests/lab2/expressions/equality.trap          == and != over booleans, numbers, and strings
@@ -668,6 +672,7 @@ tests/lab3/errors/syntax/nesting_right_operand_counts.trap a deep right operand 
 tests/lab4/output/hello.trap                                  spittin prints every value type
 tests/lab4/output/script_mode.trap                            bare expression values are discarded between spittin statements
 tests/lab4/output/silent_expressions.trap                     a file of bare expressions prints nothing
+tests/lab4/output/byte_order_mark.trap                        a file that starts with a byte-order mark still runs
 tests/lab4/bindings/hold_and_lookup.trap                      hold binds every value type; names read back alone and inside expressions
 tests/lab4/bindings/hold_without_initializer.trap             hold with no initializer holds nil until assigned
 tests/lab4/bindings/redeclaration.trap                        a later hold replaces the binding, and its initializer reads the old value
@@ -925,9 +930,7 @@ One day at a sneaker stall, run from a file of orders. Each line is `restock <it
 `sell <item> <count>`, or `close`. The stall keeps its books in stashes, refuses anything it
 can't honestly do and says why, runs every sale as a `deal` so a sale that breaks halfway leaves
 no trace, and ends with the day's take, the best seller, what's left, and how much gas the day
-cost. Run it from the repository root in bash (Git Bash on Windows), feeding it the orders file.
-PowerShell's pipe adds a byte-order mark to the input, which turns the first order into one the
-stall doesn't recognize:
+cost. Run it from the repository root in bash (Git Bash on Windows), feeding it the orders file:
 
 ```
 ./run examples/hustle.trap < examples/orders.txt
@@ -1078,7 +1081,7 @@ spellings.
 - The REPL handles each submitted line as a complete program (evaluating by default, scanning with `--tokenize`, parsing with `--parse`), so line numbers restart at 1 on every line. Parse and evaluation input requires a semicolon after every expression statement. An unfinished expression or missing semicolon reports an error and returns to the prompt; the REPL does not buffer multiple lines into one program. A string cannot continue onto the next REPL input line: a multiline string that works in a file is an unterminated-string error in the REPL.
 - A stash has no literal syntax and no `[ ]` indexing: one is built with `stash()` and `stack`, and read with `grab`. There is no way to remove an item or shorten a stash.
 - Redeclaring a locked name in the same scope is caught when the second declaration runs, not before the program starts, so code before it has already run.
-- The test harness does not supply standard input: a test's interpreter inherits whatever the harness was started with, which is a terminal when run by hand. A test that called `spill` would wait for typing and time out, so the tests cover everything about `spill` except the read itself, which was checked by piping input in.
+- The test harness does not supply standard input: a test's interpreter inherits whatever the harness was started with, which is a terminal when run by hand. A test that called `spill` would wait for typing and time out, so the tests cover everything about `spill` except the read itself, which was checked by piping input in. CI adds one piped read of its own, a line starting with a byte-order mark, beside its checks of `--version` and `--help`, which the harness can't pass either.
 - There are no anonymous functions: every user function comes from a `motion` declaration.
 - Parser recovery stops at semicolons and before `hold`, `locked`, `motion`, `typeshi`, `pause`, `deal`, `spittin`, `{`, and `}`. A missing semicolon before a statement that begins with an expression still hides any error in that statement, because nothing marks where it starts. The body of a motion with a malformed header is skipped, so errors inside it are not reported until the header is fixed.
 - A function and the scope it was declared in refer to each other, and scopes are reference-counted, so a function declared inside a block or a call keeps that scope's memory until the program exits. A loop that declares a function on every pass grows memory with every pass. A stash stacked into itself, directly or through another stash, is never freed for the same reason.
@@ -1099,7 +1102,7 @@ spellings.
 | Lab 2 | Drafted the expression grammar. `==` and `!=` now bind looser than `<`, `<=`, `>`, and `>=` (they shared one precedence level in Lab 1), and `!` and unary `-` sit at the tightest level. The whole ladder is now parsed. Expression statements end with semicolons; newlines are whitespace, so expressions and groups can span lines and multiple statements can share one line. Multiline string values print with escaped line breaks. Parser recovery proceeds at semicolons or EOF. |
 | Lab 3 | Expressions evaluate. Runtime values are numbers, strings, booleans, and `nil`. Only `cap` and `nil` are falsey. There is no implicit coercion: mixed types are a runtime error, `1 == "1"` is `cap` rather than an error, and division by zero is an error rather than infinity. Runtime errors exit `70`. `--eval` prints every expression statement's value. |
 | Lab 4 | Programs run. Plain `./run <file>` executes and only `spittin` writes to stdout. `hold` creates bindings and `=` updates them without ever creating one, so a misspelled name is an error. Blocks bring nested static scopes and shadowing. Parser recovery resumes before statement keywords as well as after semicolons. Expressions and blocks nest at most 10,000 levels. |
-| Lab 5 | Control flow and functions. `ong`/`wait`/`nah` choose, `spin` repeats, and `pause` ends the nearest `spin`. `&&` and `||` short-circuit and produce the deciding operand. `motion` declares a function, calls are a postfix on any expression, `typeshi` returns, and functions are values with closures over static scope. `locked` declares a binding that can't be assigned or redeclared. Environments became reference-counted. Natives: `spill`, `digits`, `sayit`, `size`, `slice`, `has`, and the stash natives `stash`, `stack`, `grab`, and `put`, which bring the first value that can change after it is made. Every program runs on a tank of gas, so no loop or recursion runs forever; `gas` and `gas_left` set and read it. A program can call `receipts` to have each runtime error show what failed, with its values, and the trail of motions and spins out of it. `deal { } nah { }` makes a block happen completely or not at all: a failure puts back everything the deal could reach and runs the fallback. |
+| Lab 5 | Control flow and functions. `ong`/`wait`/`nah` choose, `spin` repeats, and `pause` ends the nearest `spin`. `&&` and `||` short-circuit and produce the deciding operand. `motion` declares a function, calls are a postfix on any expression, `typeshi` returns, and functions are values with closures over static scope. `locked` declares a binding that can't be assigned or redeclared. Environments became reference-counted. Natives: `spill`, `digits`, `sayit`, `size`, `slice`, `has`, and the stash natives `stash`, `stack`, `grab`, and `put`, which bring the first value that can change after it is made. Every program runs on a tank of gas, so no loop or recursion runs forever; `gas` and `gas_left` set and read it. A program can call `receipts` to have each runtime error show what failed, with its values, and the trail of motions and spins out of it. `deal { } we out { }` makes a block happen completely or not at all: a failure puts back everything the deal could reach and runs the fallback. |
 
 ### Lab 3 Week 2 progress
 

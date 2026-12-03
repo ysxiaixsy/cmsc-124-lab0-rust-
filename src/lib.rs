@@ -42,6 +42,10 @@ pub enum Stage {
 
 // Files and REPL lines share the same scan, parse, and evaluation path.
 pub fn run_source(stage: Stage, source: &str, environment: &Environment) -> u8 {
+    // A byte-order mark at the very start says how the text is encoded, not what it says.
+    // Notepad can save one, and Windows PowerShell adds one when it pipes text in, so it is
+    // skipped here rather than reported as an unexpected character on line 1.
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let scanned = tokenizer(source);
     if !scanned.errors.is_empty() {
         // Token mode also reports the tokens preceding the first scan error.
@@ -105,7 +109,7 @@ pub fn repl(stage: Stage) {
         }
 
         let mut line = String::new();
-        match io::stdin().read_line(&mut line) {
+        match natives::read_input_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {
                 // Trim only the line ending; spaces may belong to a string.

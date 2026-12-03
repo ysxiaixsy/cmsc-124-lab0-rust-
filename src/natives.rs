@@ -1,5 +1,6 @@
 use std::io;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::environment::{Environment, Undo};
 use crate::receipt::Limits;
@@ -44,12 +45,27 @@ pub fn globals() -> Environment {
     environment
 }
 
+// whether anything has read standard input yet, the REPL's prompt included
+static INPUT_STARTED: AtomicBool = AtomicBool::new(false);
+
+// reads one line of standard input like read_line, for spill and the REPL alike. a byte-order
+// mark can only come at the very start of the input, where Windows PowerShell puts one when it
+// pipes text in, so it is dropped from the first line read and kept anywhere later, where it
+// is the input's own text
+pub fn read_input_line(line: &mut String) -> io::Result<usize> {
+    let read = io::stdin().read_line(line)?;
+    if !INPUT_STARTED.swap(true, Ordering::Relaxed) && line.starts_with('\u{feff}') {
+        line.drain(..'\u{feff}'.len_utf8());
+    }
+    Ok(read)
+}
+
 // spill(): the next line of standard input as a string, without its line ending, or nil once
 // the input has run out. an empty line is the empty string, which is truthy, so
 // `spin (line = spill())` reads to the end of the input and stops there
 fn spill(_runtime: &mut Runtime, _arguments: &[Value]) -> Result<Value, String> {
     let mut line = String::new();
-    match io::stdin().read_line(&mut line) {
+    match read_input_line(&mut line) {
         Ok(0) => Ok(Value::Nil),
         Ok(_) => {
             // only the line ending goes: spaces at either end may be meant

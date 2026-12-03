@@ -10,8 +10,8 @@ pub struct RuntimeError {
     pub line: usize,
     pub message: String,
     // the operation that failed, with the values it was given. kept as values rather than text
-    // so a receipt can decide later how much of each to show. boxed, because it is by far the
-    // largest part of an error and most errors are passed along many times before it is read
+    // so a receipt can decide later how much of each to show. boxed, because every Result the
+    // evaluator returns carries an error's size, and this is the biggest part of one
     pub failed: Option<Box<Failed>>,
     // every motion and spin the error passed through on its way out, innermost first. only
     // gathered when the program has asked for receipts, since it costs a copy of each call's
@@ -86,7 +86,7 @@ impl RuntimeError {
         }
     }
 
-    // marks the error as one no deal may catch
+    // marks an error no deal may catch, such as running out of gas
     pub fn fatal(mut self) -> Self {
         self.fatal = true;
         self
