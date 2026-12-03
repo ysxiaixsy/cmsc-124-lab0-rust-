@@ -23,7 +23,7 @@ use std::{
 };
 use tokenizer::tokenizer;
 
-const USAGE: &str = "Usage:\n  ./run\n  ./run --tokenize\n  ./run --parse\n  ./run <source-file>\n  ./run --tokenize <source-file>\n  ./run --parse <source-file>\n  ./run --eval <source-file>\n  ./run --eval\n  ./run --help";
+const USAGE: &str = "Usage:\n  ./run\n  ./run --tokenize\n  ./run --parse\n  ./run <source-file>\n  ./run --tokenize <source-file>\n  ./run --parse <source-file>\n  ./run --eval <source-file>\n  ./run --eval\n  ./run --version\n  ./run --help";
 
 // The parser and evaluator recurse once per level of nesting, and the default main-thread
 // stack is only 1 MB on Windows. parser::MAX_NESTING is sized to fit inside this, and
@@ -71,6 +71,13 @@ fn run_cli() -> ExitCode {
                 return usage_error("--help does not take a source file");
             }
             println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Some("--version") => {
+            if args.next().is_some() {
+                return usage_error("--version does not take a source file");
+            }
+            println!("TrapScript {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         Some("--tokenize") => (Stage::Tokenize, args.next()),
