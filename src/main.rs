@@ -37,20 +37,37 @@ const USAGE_FORMS: [&str; 10] = [
     " --help",
 ];
 
-// Usage names the command the way it was typed. Inside this repository that's the run
-// script, which starts the binary under its crate name, so the text says ./run. Installed,
-// the binary has its own name, such as trapscript, and the text uses that.
-fn usage() -> String {
+// Usage names the command the way it was typed. The run script says it was used by setting
+// TRAPSCRIPT_COMMAND to ./run. Started any other way, the name is the binary's own file name,
+// such as trapscript once installed, or cmsc-124-rust after cargo install. Windows runs a
+// program without its .exe being typed, so there a trailing .exe, in any case, is left off.
+fn command_name() -> String {
+    if let Ok(name) = env::var("TRAPSCRIPT_COMMAND")
+        && !name.is_empty()
+    {
+        return name;
+    }
     let started_as = env::args_os().next();
-    let stem = started_as
+    let Some(file_name) = started_as
         .as_deref()
         .map(Path::new)
-        .and_then(Path::file_stem)
-        .and_then(|stem| stem.to_str());
-    let name = match stem {
-        Some(stem) if stem != env!("CARGO_PKG_NAME") => stem,
-        _ => "./run",
+        .and_then(Path::file_name)
+    else {
+        return env!("CARGO_PKG_NAME").to_string();
     };
+    let mut name = file_name.to_string_lossy().into_owned();
+    if cfg!(windows) && name.len() > 4 {
+        let extension_at = name.len() - 4;
+        if name.is_char_boundary(extension_at) && name[extension_at..].eq_ignore_ascii_case(".exe")
+        {
+            name.truncate(extension_at);
+        }
+    }
+    name
+}
+
+fn usage() -> String {
+    let name = command_name();
     let mut text = String::from("Usage:");
     for form in USAGE_FORMS {
         text.push_str(&format!("\n  {name}{form}"));
