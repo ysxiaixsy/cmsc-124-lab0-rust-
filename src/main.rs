@@ -23,7 +23,40 @@ use std::{
 };
 use tokenizer::tokenizer;
 
-const USAGE: &str = "Usage:\n  ./run\n  ./run --tokenize\n  ./run --parse\n  ./run <source-file>\n  ./run --tokenize <source-file>\n  ./run --parse <source-file>\n  ./run --eval <source-file>\n  ./run --eval\n  ./run --version\n  ./run --help";
+// The command forms, each shown after the name the interpreter was started under.
+const USAGE_FORMS: [&str; 10] = [
+    "",
+    " --tokenize",
+    " --parse",
+    " <source-file>",
+    " --tokenize <source-file>",
+    " --parse <source-file>",
+    " --eval <source-file>",
+    " --eval",
+    " --version",
+    " --help",
+];
+
+// Usage names the command the way it was typed. Inside this repository that's the run
+// script, which starts the binary under its crate name, so the text says ./run. Installed,
+// the binary has its own name, such as trapscript, and the text uses that.
+fn usage() -> String {
+    let started_as = env::args_os().next();
+    let stem = started_as
+        .as_deref()
+        .map(Path::new)
+        .and_then(Path::file_stem)
+        .and_then(|stem| stem.to_str());
+    let name = match stem {
+        Some(stem) if stem != env!("CARGO_PKG_NAME") => stem,
+        _ => "./run",
+    };
+    let mut text = String::from("Usage:");
+    for form in USAGE_FORMS {
+        text.push_str(&format!("\n  {name}{form}"));
+    }
+    text
+}
 
 // The parser and evaluator recurse once per level of nesting, and the default main-thread
 // stack is only 1 MB on Windows. parser::MAX_NESTING is sized to fit inside this, and
@@ -70,7 +103,7 @@ fn run_cli() -> ExitCode {
             if args.next().is_some() {
                 return usage_error("--help does not take a source file");
             }
-            println!("{USAGE}");
+            println!("{}", usage());
             return ExitCode::SUCCESS;
         }
         Some("--version") => {
@@ -110,7 +143,7 @@ fn run_cli() -> ExitCode {
 }
 
 fn usage_error(message: &str) -> ExitCode {
-    eprintln!("Error: {message}\n{USAGE}");
+    eprintln!("Error: {message}\n{}", usage());
     ExitCode::from(EXIT_BAD_INPUT)
 }
 
