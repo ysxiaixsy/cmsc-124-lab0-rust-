@@ -5,7 +5,7 @@ use crate::environment::{Environment, Snapshot};
 use crate::error::{Failed, RuntimeError, Stop};
 use crate::runtime::Runtime;
 use crate::tokens::{Token, Tokentypes};
-use crate::value::{Function, Value};
+use crate::value::{Function, Native, Value};
 
 // how much of the interpreter's stack calls may fill before the next one is refused. every
 // call runs on the host stack, so a motion that never stops calling itself would otherwise
@@ -177,9 +177,7 @@ impl Interpreter<'_> {
                 return self
                     .spin(keyword, condition, body, environment)
                     .map_err(|mut error| {
-                        if self.runtime.receipts.is_some() {
-                            error.trail.push(Stop::Spin { line: keyword.line });
-                        }
+                        self.note(&mut error, || Stop::Spin { line: keyword.line });
                         error
                     });
             }
@@ -194,26 +192,7 @@ impl Interpreter<'_> {
                 keyword,
                 body,
                 fallback,
-            } => {
-                let snapshot = Snapshot::take(environment);
-                return match self.execute_all(body, &environment.child()) {
-                    Ok(flow) => Ok(flow),
-                    Err(mut error) => {
-                        snapshot.restore();
-                        match fallback {
-                            Some(fallback) if !error.fatal => {
-                                self.execute_all(fallback, &environment.child())
-                            }
-                            _ => {
-                                if self.runtime.receipts.is_some() {
-                                    error.trail.push(Stop::Deal { line: keyword.line });
-                                }
-                                Err(error)
-                            }
-                        }
-                    }
-                };
-            }
+            } => return self.deal(keyword, body, fallback.as_deref(), environment),
             // the block's scope is released when this arm ends, however it ends, unless a
             // function declared inside it is still holding on. the enclosing scope was never
             // replaced, so there is nothing to restore after an error
@@ -222,6 +201,28 @@ impl Interpreter<'_> {
             }
         }
         Ok(Flow::Next)
+    }
+
+    fn deal(
+        &mut self,
+        keyword: &Token,
+        body: &[Stmt],
+        fallback: Option<&[Stmt]>,
+        environment: &Environment,
+    ) -> Result<Flow, RuntimeError> {
+        let snapshot = Snapshot::take(environment);
+        let mut error = match self.execute_all(body, &environment.child()) {
+            Ok(flow) => return Ok(flow),
+            Err(error) => error,
+        };
+        snapshot.restore();
+        match fallback {
+            Some(fallback) if !error.fatal => self.execute_all(fallback, &environment.child()),
+            _ => {
+                self.note(&mut error, || Stop::Deal { line: keyword.line });
+                Err(error)
+            }
+        }
     }
 
     // each condition check costs a step too, so even `spin (nocap) {}` runs dry
@@ -271,20 +272,7 @@ impl Interpreter<'_> {
             }
             Expr::Unary { operator, right } => {
                 let right = self.evaluate_expression(right, environment)?;
-                match operator.token_type {
-                    Tokentypes::Minus => match right {
-                        Value::Number(value) => Ok(Value::Number(-value)),
-                        _ => Err(RuntimeError::new(operator, "Operand must be a number.")
-                            .with_failed(Failed::Unary {
-                                operator: operator.lexeme.clone(),
-                                right,
-                            })),
-                    },
-                    // ! takes any value on purpose: the truthiness rule decides, so there is
-                    // nothing to type check
-                    Tokentypes::Not => Ok(Value::Boolean(!is_truthy(&right))),
-                    _ => Err(unsupported_operator(operator)),
-                }
+                unary(operator, right)
             }
             // the left operand settles the answer whenever it can, and then the right one is
             // never evaluated: no side effects, no runtime errors. the result is whichever
@@ -324,23 +312,7 @@ impl Interpreter<'_> {
                 self.burn()?;
                 match callee {
                     Value::Function(function) => self.call(&function, values, paren),
-                    // a native runs in the host, so there is no scope to make and no body to
-                    // walk. its count is checked first, the same as a motion's. a failure keeps
-                    // the call and its arguments for the receipt
-                    Value::Native(native) => {
-                        let checked =
-                            check_arity(paren, native.arity, values.len()).and_then(|()| {
-                                self.runtime.line = paren.line;
-                                (native.run)(&mut self.runtime, &values)
-                                    .map_err(|message| RuntimeError::new(paren, message))
-                            });
-                        checked.map_err(|error| {
-                            error.with_failed(Failed::Call {
-                                callee: Value::Native(native),
-                                arguments: values,
-                            })
-                        })
-                    }
+                    Value::Native(native) => self.call_native(native, values, paren),
                     callee => Err(
                         RuntimeError::new(paren, "Can only call motions.").with_failed(
                             Failed::Call {
@@ -361,6 +333,37 @@ impl Interpreter<'_> {
                 let right = self.evaluate_expression(right, environment)?;
                 binary(operator, left, right)
             }
+        }
+    }
+
+    // a native runs in the host, so there is no scope to make and no body to walk. its count is
+    // checked first, the same as a motion's. a failure keeps the call and its arguments for the
+    // receipt
+    fn call_native(
+        &mut self,
+        native: Native,
+        arguments: Vec<Value>,
+        paren: &Token,
+    ) -> Result<Value, RuntimeError> {
+        check_arity(paren, native.arity, arguments.len())
+            .and_then(|()| {
+                self.runtime.line = paren.line;
+                (native.run)(&mut self.runtime, &arguments)
+                    .map_err(|message| RuntimeError::new(paren, message))
+            })
+            .map_err(|error| {
+                error.with_failed(Failed::Call {
+                    callee: Value::Native(native),
+                    arguments,
+                })
+            })
+    }
+
+    // an error leaving a spin, deal or call notes where it went, but only once the program has
+    // asked for receipts. the stop is built only then, so a program without receipts pays nothing
+    fn note(&self, error: &mut RuntimeError, stop: impl FnOnce() -> Stop) {
+        if self.runtime.receipts.is_some() {
+            error.trail.push(stop());
         }
     }
 
@@ -420,18 +423,16 @@ impl Interpreter<'_> {
             Err(mut error) => {
                 // the check is made again here, not just at the start of the call: a motion
                 // that turned receipts on partway through is still a place the error left
-                if self.runtime.receipts.is_some() {
-                    error.trail.push(Stop::Call {
-                        name: declaration.name.lexeme.clone(),
-                        params: declaration
-                            .params
-                            .iter()
-                            .map(|p| p.lexeme.clone())
-                            .collect(),
-                        arguments: given,
-                        line: paren.line,
-                    });
-                }
+                self.note(&mut error, || Stop::Call {
+                    name: declaration.name.lexeme.clone(),
+                    params: declaration
+                        .params
+                        .iter()
+                        .map(|p| p.lexeme.clone())
+                        .collect(),
+                    arguments: given,
+                    line: paren.line,
+                });
                 Err(error)
             }
         }
@@ -471,19 +472,44 @@ fn check_arity(paren: &Token, expected: usize, got: usize) -> Result<(), Runtime
     ))
 }
 
+// apply a unary operator to an operand that has already been evaluated
+fn unary(operator: &Token, right: Value) -> Result<Value, RuntimeError> {
+    match operator.token_type {
+        Tokentypes::Minus => match right {
+            Value::Number(value) => Ok(Value::Number(-value)),
+            _ => Err(
+                RuntimeError::new(operator, "Operand must be a number.").with_failed(
+                    Failed::Unary {
+                        operator: operator.lexeme.clone(),
+                        right,
+                    },
+                ),
+            ),
+        },
+        // ! takes any value on purpose: the truthiness rule decides, so there is nothing to
+        // type check
+        Tokentypes::Not => Ok(Value::Boolean(!is_truthy(&right))),
+        _ => Err(unsupported_operator(operator)),
+    }
+}
+
+// what a failed binary operation keeps for the receipt
+fn failed_binary(operator: &Token, left: Value, right: Value) -> Failed {
+    Failed::Binary {
+        left,
+        operator: operator.lexeme.clone(),
+        right,
+    }
+}
+
 // apply a binary operator to operands that have already been evaluated. a failure keeps both
 // operands, so a receipt can show exactly what was combined
 fn binary(operator: &Token, left: Value, right: Value) -> Result<Value, RuntimeError> {
     if let Tokentypes::Plus = operator.token_type {
         return add(operator, left, right);
     }
-    numeric(operator, &left, &right).map_err(|error| {
-        error.with_failed(Failed::Binary {
-            left,
-            operator: operator.lexeme.clone(),
-            right,
-        })
-    })
+    numeric(operator, &left, &right)
+        .map_err(|error| error.with_failed(failed_binary(operator, left, right)))
 }
 
 // every operator but + reads its operands without taking them, so they are still there for the
@@ -530,11 +556,7 @@ fn add(operator: &Token, left: Value, right: Value) -> Result<Value, RuntimeErro
             operator,
             "Operands must be two numbers or two strings.",
         )
-        .with_failed(Failed::Binary {
-            left,
-            operator: operator.lexeme.clone(),
-            right,
-        })),
+        .with_failed(failed_binary(operator, left, right))),
     }
 }
 
