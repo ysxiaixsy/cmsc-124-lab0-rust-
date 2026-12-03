@@ -23,7 +23,57 @@ use std::{
 };
 use tokenizer::tokenizer;
 
-const USAGE: &str = "Usage:\n  ./run\n  ./run --tokenize\n  ./run --parse\n  ./run <source-file>\n  ./run --tokenize <source-file>\n  ./run --parse <source-file>\n  ./run --eval <source-file>\n  ./run --eval\n  ./run --help";
+// The command forms, each shown after the name the interpreter was started under.
+const USAGE_FORMS: [&str; 10] = [
+    "",
+    " --tokenize",
+    " --parse",
+    " <source-file>",
+    " --tokenize <source-file>",
+    " --parse <source-file>",
+    " --eval <source-file>",
+    " --eval",
+    " --version",
+    " --help",
+];
+
+// Usage names the command the way it was typed. The run script says it was used by setting
+// TRAPSCRIPT_COMMAND to ./run. Started any other way, the name is the binary's own file name,
+// such as trapscript once installed, or cmsc-124-rust after cargo install. Windows runs a
+// program without its .exe being typed, so there a trailing .exe, in any case, is left off.
+fn command_name() -> String {
+    if let Ok(name) = env::var("TRAPSCRIPT_COMMAND")
+        && !name.is_empty()
+    {
+        return name;
+    }
+    let started_as = env::args_os().next();
+    let Some(file_name) = started_as
+        .as_deref()
+        .map(Path::new)
+        .and_then(Path::file_name)
+    else {
+        return env!("CARGO_PKG_NAME").to_string();
+    };
+    let mut name = file_name.to_string_lossy().into_owned();
+    if cfg!(windows) && name.len() > 4 {
+        let extension_at = name.len() - 4;
+        if name.is_char_boundary(extension_at) && name[extension_at..].eq_ignore_ascii_case(".exe")
+        {
+            name.truncate(extension_at);
+        }
+    }
+    name
+}
+
+fn usage() -> String {
+    let name = command_name();
+    let mut text = String::from("Usage:");
+    for form in USAGE_FORMS {
+        text.push_str(&format!("\n  {name}{form}"));
+    }
+    text
+}
 
 // The parser and evaluator recurse once per level of nesting, and the default main-thread
 // stack is only 1 MB on Windows. parser::MAX_NESTING is sized to fit inside this, and
@@ -70,7 +120,14 @@ fn run_cli() -> ExitCode {
             if args.next().is_some() {
                 return usage_error("--help does not take a source file");
             }
-            println!("{USAGE}");
+            println!("{}", usage());
+            return ExitCode::SUCCESS;
+        }
+        Some("--version") => {
+            if args.next().is_some() {
+                return usage_error("--version does not take a source file");
+            }
+            println!("TrapScript {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         Some("--tokenize") => (Stage::Tokenize, args.next()),
@@ -103,12 +160,16 @@ fn run_cli() -> ExitCode {
 }
 
 fn usage_error(message: &str) -> ExitCode {
-    eprintln!("Error: {message}\n{USAGE}");
+    eprintln!("Error: {message}\n{}", usage());
     ExitCode::from(EXIT_BAD_INPUT)
 }
 
 // Files and REPL lines share the same scan, parse, and evaluation path.
 fn run_source(stage: Stage, source: &str, environment: &Environment) -> u8 {
+    // A byte-order mark at the very start says how the text is encoded, not what it says.
+    // Notepad can save one, and Windows PowerShell adds one when it pipes text in, so it is
+    // skipped here rather than reported as an unexpected character on line 1.
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let scanned = tokenizer(source);
     if !scanned.errors.is_empty() {
         // Token mode also reports the tokens preceding the first scan error.
@@ -172,7 +233,7 @@ fn repl(stage: Stage) {
         }
 
         let mut line = String::new();
-        match io::stdin().read_line(&mut line) {
+        match natives::read_input_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {
                 // Trim only the line ending; spaces may belong to a string.
