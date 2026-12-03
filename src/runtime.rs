@@ -1,3 +1,4 @@
+use crate::environment::Journal;
 use crate::gas::Gas;
 use crate::receipt::Limits;
 
@@ -11,6 +12,8 @@ pub struct Runtime {
     pub gas: Gas,
     // how much of a receipt to show under an error, once the program has asked for receipts
     pub receipts: Option<Limits>,
+    // the changes made inside running deals, so a failed one can be undone
+    pub journal: Journal,
 }
 
 impl Runtime {
@@ -19,6 +22,7 @@ impl Runtime {
             line: 0,
             gas: Gas::new(),
             receipts: None,
+            journal: Journal::default(),
         }
     }
 }

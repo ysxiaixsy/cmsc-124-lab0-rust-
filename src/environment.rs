@@ -58,16 +58,28 @@ impl Environment {
     // to replace is a locked one: if a second declaration could take its place, locking it
     // would have promised nothing. an enclosing scope's lock doesn't count, because a new
     // binding in here is a different binding
-    pub fn declare(&self, name: &Token, value: Value, locked: bool) -> Result<(), RuntimeError> {
+    pub fn declare(
+        &self,
+        name: &Token,
+        value: Value,
+        locked: bool,
+        journal: &mut Journal,
+    ) -> Result<(), RuntimeError> {
         let mut scope = self.0.borrow_mut();
         if scope.locked.contains(&name.lexeme) {
             let message = format!("Can't redeclare locked '{}'.", name.lexeme);
             return Err(RuntimeError::new(name, message));
         }
-        scope.values.insert(name.lexeme.clone(), value);
+        let previous = scope.values.insert(name.lexeme.clone(), value);
         if locked {
             scope.locked.insert(name.lexeme.clone());
         }
+        journal.record(|| Undo::Binding {
+            scope: self.clone(),
+            name: name.lexeme.clone(),
+            value: previous,
+            locked,
+        });
         Ok(())
     }
 
@@ -86,17 +98,29 @@ impl Environment {
     // binding, or every misspelled name in a program would quietly become a new variable. the
     // binding it finds is the one the name means here, so if that one is locked the assignment
     // is refused, rather than carrying on outward to some other binding of the same name
-    pub fn assign(&self, name: &Token, value: Value) -> Result<(), RuntimeError> {
+    pub fn assign(
+        &self,
+        name: &Token,
+        value: Value,
+        journal: &mut Journal,
+    ) -> Result<(), RuntimeError> {
         let environment = self.resolve(name)?;
         let mut scope = environment.0.borrow_mut();
         if scope.locked.contains(&name.lexeme) {
             let message = format!("Can't assign to locked '{}'.", name.lexeme);
             return Err(RuntimeError::new(name, message));
         }
-        match scope.values.get_mut(&name.lexeme) {
-            Some(slot) => *slot = value,
-            None => return Err(undefined_variable(name)),
-        }
+        let Some(slot) = scope.values.get_mut(&name.lexeme) else {
+            return Err(undefined_variable(name));
+        };
+        let previous = std::mem::replace(slot, value);
+        drop(scope);
+        journal.record(|| Undo::Binding {
+            scope: environment,
+            name: name.lexeme.clone(),
+            value: Some(previous),
+            locked: false,
+        });
         Ok(())
     }
 
@@ -123,73 +147,98 @@ fn undefined_variable(name: &Token) -> RuntimeError {
     RuntimeError::new(name, format!("Undefined variable '{}'.", name.lexeme))
 }
 
-// everything a deal could change, copied before it runs, so a failed deal can put it all back.
-// code inside a deal can only reach what it can name: the scopes around it out to the
-// globals, the scope each function in them was declared in, and the contents of each stash,
-// stashes inside stashes included. so that is exactly what is copied, and nothing else
-pub struct Snapshot {
-    scopes: Vec<(Environment, HashMap<String, Value>, HashSet<String>)>,
-    stashes: Vec<(Rc<Stash>, Vec<Value>)>,
+// what a deal needs to put back if it fails: every change made while it runs, oldest first,
+// each with what it replaced. a failed deal undoes its changes newest first, so a binding or
+// slot changed twice ends at the value it had before the deal. this costs nothing outside a
+// deal and, inside one, only as much as the deal actually changes, however much it could reach.
+//
+// deals nest. a deal that succeeds keeps its changes in the journal while an outer deal is
+// still running, so that an outer failure can undo them too; once the outermost deal ends,
+// either way, the journal is empty again
+#[derive(Default)]
+pub struct Journal {
+    changes: Vec<Undo>,
+    // how many deals are running. nothing is recorded at 0
+    depth: usize,
 }
 
-impl Snapshot {
-    // walks outward from the deal's scope, and into every function and stash it finds. each
-    // scope and stash is copied once, so a function whose scope holds itself, or a stash that
-    // holds itself, is copied once rather than forever. the walk keeps its own list of what is
-    // left to visit instead of recursing, so a long chain can't overflow the host stack
-    pub fn take(environment: &Environment) -> Self {
-        let mut snapshot = Self {
-            scopes: Vec::new(),
-            stashes: Vec::new(),
-        };
-        let mut seen_scopes: HashSet<*const RefCell<Scope>> = HashSet::new();
-        let mut seen_stashes: HashSet<*const Stash> = HashSet::new();
-        let mut scopes = vec![environment.clone()];
-        let mut values: Vec<Value> = Vec::new();
+// one change and what it replaced. the scope or stash is held by handle, so the old value goes
+// back into the same one that closures and other names still point at
+pub enum Undo {
+    // a binding was declared or assigned. `value` is what the name held before, or None if the
+    // name was new to that scope. `locked` says the change locked it: a name declared again with
+    // `locked` can only have been unlocked before, since a locked name can't be declared again
+    Binding {
+        scope: Environment,
+        name: String,
+        value: Option<Value>,
+        locked: bool,
+    },
+    // a value was stacked onto the end of a stash
+    Stacked {
+        stash: Rc<Stash>,
+    },
+    // a slot in a stash was put over
+    Put {
+        stash: Rc<Stash>,
+        index: usize,
+        value: Value,
+    },
+}
 
-        while !scopes.is_empty() || !values.is_empty() {
-            if let Some(scope) = scopes.pop() {
-                if !seen_scopes.insert(Rc::as_ptr(&scope.0)) {
-                    continue;
-                }
-                let inner = scope.0.borrow();
-                values.extend(inner.values.values().cloned());
-                if let Some(outer) = &inner.enclosing {
-                    scopes.push(outer.clone());
-                }
-                let copy = (inner.values.clone(), inner.locked.clone());
-                drop(inner);
-                snapshot.scopes.push((scope, copy.0, copy.1));
-            } else if let Some(value) = values.pop() {
-                match value {
-                    Value::Function(function) => scopes.push(function.closure.clone()),
-                    Value::Stash(stash) => {
-                        if !seen_stashes.insert(Rc::as_ptr(&stash)) {
-                            continue;
-                        }
-                        let items = stash.items.borrow().clone();
-                        values.extend(items.iter().cloned());
-                        snapshot.stashes.push((stash, items));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        snapshot
+// where a deal's changes begin in the journal, handed back to it when the deal ends
+pub struct Mark(usize);
+
+impl Journal {
+    pub fn begin(&mut self) -> Mark {
+        self.depth += 1;
+        Mark(self.changes.len())
     }
 
-    // writes every copy back into the scope or stash it came from. the same objects, not new
-    // ones: closures and other names still point at them, and now see the old values again.
-    // anything made during the deal is left alone; once the old values are back, nothing
-    // outside the deal points at it any more
-    pub fn restore(self) {
-        for (scope, values, locked) in self.scopes {
-            let mut inner = scope.0.borrow_mut();
-            inner.values = values;
-            inner.locked = locked;
+    // the deal succeeded. its changes stay for an outer deal, if there is one
+    pub fn keep(&mut self, _mark: Mark) {
+        self.depth -= 1;
+        if self.depth == 0 {
+            self.changes.clear();
         }
-        for (stash, items) in self.stashes {
-            *stash.items.borrow_mut() = items;
+    }
+
+    // the deal failed: undo everything it changed, newest first
+    pub fn undo(&mut self, Mark(start): Mark) {
+        self.depth -= 1;
+        for change in self.changes.drain(start..).rev() {
+            match change {
+                Undo::Binding {
+                    scope,
+                    name,
+                    value,
+                    locked,
+                } => {
+                    let mut inner = scope.0.borrow_mut();
+                    if locked {
+                        inner.locked.remove(&name);
+                    }
+                    match value {
+                        Some(value) => inner.values.insert(name, value),
+                        None => inner.values.remove(&name),
+                    };
+                }
+                Undo::Stacked { stash } => {
+                    stash.items.borrow_mut().pop();
+                }
+                Undo::Put {
+                    stash,
+                    index,
+                    value,
+                } => stash.items.borrow_mut()[index] = value,
+            }
+        }
+    }
+
+    // the change is only built while a deal is running
+    pub fn record(&mut self, change: impl FnOnce() -> Undo) {
+        if self.depth > 0 {
+            self.changes.push(change());
         }
     }
 }

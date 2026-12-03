@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Program, Stmt};
-use crate::environment::{Environment, Snapshot};
+use crate::environment::Environment;
 use crate::error::{Failed, RuntimeError, Stop};
 use crate::runtime::Runtime;
 use crate::tokens::{Token, Tokentypes};
@@ -123,13 +123,13 @@ impl Interpreter<'_> {
                 // reads the previous x, even when that x lives in an enclosing scope and this
                 // hold is about to shadow it. `hold y = y;` fails unless some scope has a y
                 let value = self.evaluate_optional(initializer.as_ref(), environment)?;
-                environment.declare(name, value, false)?;
+                environment.declare(name, value, false, &mut self.runtime.journal)?;
             }
             // the same as a hold, except that the binding it makes refuses every later
             // assignment and redeclaration
             Stmt::Locked { name, value } => {
                 let value = self.evaluate_expression(value, environment)?;
-                environment.declare(name, value, true)?;
+                environment.declare(name, value, true, &mut self.runtime.journal)?;
             }
             // a declaration is a hold whose value is a function. the function keeps the scope
             // it was declared in, and that scope now holds the function's own name, which is
@@ -143,6 +143,7 @@ impl Interpreter<'_> {
                     &declaration.name,
                     Value::Function(Rc::new(function)),
                     false,
+                    &mut self.runtime.journal,
                 )?;
             }
             Stmt::Return { value, .. } => {
@@ -181,8 +182,8 @@ impl Interpreter<'_> {
                         error
                     });
             }
-            // a deal happens completely or not at all. everything it could change is copied
-            // before it runs; if it fails, the copies go back, so not even half of it stays
+            // a deal happens completely or not at all. every change it makes is journaled with
+            // what it replaced; if it fails, the journal is undone, so not even half of it stays
             // done. with a fallback, that runs instead and the program carries on. without
             // one, the error carries on too, after the program is back as it was. a typeshi or
             // pause inside it is a success, and passes up like any other. running out of gas is
@@ -210,12 +211,15 @@ impl Interpreter<'_> {
         fallback: Option<&[Stmt]>,
         environment: &Environment,
     ) -> Result<Flow, RuntimeError> {
-        let snapshot = Snapshot::take(environment);
+        let mark = self.runtime.journal.begin();
         let mut error = match self.execute_all(body, &environment.child()) {
-            Ok(flow) => return Ok(flow),
+            Ok(flow) => {
+                self.runtime.journal.keep(mark);
+                return Ok(flow);
+            }
             Err(error) => error,
         };
-        snapshot.restore();
+        self.runtime.journal.undo(mark);
         match fallback {
             Some(fallback) if !error.fatal => self.execute_all(fallback, &environment.child()),
             _ => {
@@ -267,7 +271,7 @@ impl Interpreter<'_> {
             // which is why `spittin x = 1;` and `a = b = 1;` work
             Expr::Assign { name, value } => {
                 let value = self.evaluate_expression(value, environment)?;
-                environment.assign(name, value.clone())?;
+                environment.assign(name, value.clone(), &mut self.runtime.journal)?;
                 Ok(value)
             }
             Expr::Unary { operator, right } => {
