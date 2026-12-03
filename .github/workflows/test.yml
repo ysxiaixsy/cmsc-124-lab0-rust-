@@ -6,6 +6,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: chmod +x build.sh run
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
       - run: ./build.sh
       - run: curl -sSL https://raw.githubusercontent.com/WhiteLicorice/cmsc-124-harness/v1.1/run_tests.py -o run_tests.py
       - run: python3 run_tests.py tests/lab0
