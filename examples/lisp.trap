@@ -1,0 +1,525 @@
+// lisp.trap: a small Lisp interpreter written in TrapScript.
+//
+//   ./run examples/lisp.trap < examples/lisp_demo.scm
+//
+// it reads Lisp from stdin, one top-level expression at a time (an expression may span
+// lines), and prints each value. it has numbers, #t/#f, symbols, lists, quote, if, define,
+// set!, lambda (closures), let, begin, proper tail calls, and builtins for arithmetic,
+// comparison, and lists. every top-level expression runs as a deal, so one that fails
+// partway undoes every define and set! it made before the failure.
+
+locked tank = 500000000;
+gas(tank);
+
+// ---- values ----
+// every Lisp value is a stash whose first slot names its kind: "num", "bool", "sym",
+// "list", "fn", "prim", or "void". TrapScript has no records, so the tag does the work
+
+motion node(tag, v) {
+  hold n = stash();
+  stack(n, tag);
+  stack(n, v);
+  typeshi n;
+}
+motion tag_of(v) { typeshi grab(v, 0); }
+motion val_of(v) { typeshi grab(v, 1); }
+
+locked VOID = node("void", nil);
+locked TRUE = node("bool", nocap);
+locked FALSE = node("bool", cap);
+
+// TrapScript has no throw, so a Lisp error says why and then fails on purpose. the deal
+// around the top-level expression catches that failure and rolls everything back
+motion fail(why) {
+  spittin "error: " + why;
+  grab(stash(), 0);
+}
+
+motion show(v) {
+  hold t = tag_of(v);
+  ong (t == "num") { typeshi sayit(val_of(v)); }
+  wait (t == "bool") {
+    ong (val_of(v)) { typeshi "#t"; }
+    typeshi "#f";
+  }
+  wait (t == "sym") { typeshi val_of(v); }
+  wait (t == "fn") { typeshi "<lambda>"; }
+  wait (t == "prim") { typeshi "<builtin " + val_of(v) + ">"; }
+  wait (t == "void") { typeshi ""; }
+  hold items = val_of(v);
+  hold out = "(";
+  hold i = 0;
+  spin (i < size(items)) {
+    ong (i > 0) { out = out + " "; }
+    out = out + show(grab(items, i));
+    i = i + 1;
+  }
+  typeshi out + ")";
+}
+
+// a closure: [ "fn", parameter names, body, the environment it was made in ]
+motion make_fn(params, body, env) {
+  hold f = node("fn", params);
+  stack(f, body);
+  stack(f, env);
+  typeshi f;
+}
+
+// ---- environments ----
+// a frame is [ names, values, parent ]; the global frame's parent is nil
+
+motion make_env(parent) {
+  hold e = stash();
+  stack(e, stash());
+  stack(e, stash());
+  stack(e, parent);
+  typeshi e;
+}
+
+motion slot(env, name) {
+  hold names = grab(env, 0);
+  hold i = 0;
+  spin (i < size(names)) {
+    ong (grab(names, i) == name) { typeshi i; }
+    i = i + 1;
+  }
+  typeshi nil;
+}
+
+motion define_in(env, name, v) {
+  hold i = slot(env, name);
+  ong (i == nil) {
+    stack(grab(env, 0), name);
+    stack(grab(env, 1), v);
+  } nah {
+    put(grab(env, 1), i, v);
+  }
+}
+
+motion frame_of(env, name) {
+  spin (env != nil) {
+    ong (slot(env, name) != nil) { typeshi env; }
+    env = grab(env, 2);
+  }
+  fail("unbound symbol " + name);
+}
+
+motion lookup(env, name) {
+  hold f = frame_of(env, name);
+  typeshi grab(grab(f, 1), slot(f, name));
+}
+
+motion assign(env, name, v) {
+  hold f = frame_of(env, name);
+  put(grab(f, 1), slot(f, name), v);
+}
+
+// ---- reader ----
+
+motion tokenize(src) {
+  hold out = stash();
+  hold cur = "";
+  hold i = 0;
+  spin (i < size(src)) {
+    hold ch = slice(src, i, i + 1);
+    ong (ch == " " || ch == "(" || ch == ")" || ch == "'") {
+      ong (cur != "") {
+        stack(out, cur);
+        cur = "";
+      }
+      ong (ch != " ") { stack(out, ch); }
+    } nah {
+      cur = cur + ch;
+    }
+    i = i + 1;
+  }
+  ong (cur != "") { stack(out, cur); }
+  typeshi out;
+}
+
+// the parser reads from these two, which run() resets for every chunk of input
+hold toks = stash();
+hold pos = 0;
+
+motion next_tok() {
+  ong (pos >= size(toks)) { fail("unexpected end of input"); }
+  hold t = grab(toks, pos);
+  pos = pos + 1;
+  typeshi t;
+}
+
+motion parse() {
+  hold t = next_tok();
+  ong (t == "(") {
+    hold items = stash();
+    spin (nocap) {
+      ong (pos >= size(toks)) { fail("missing )"); }
+      ong (grab(toks, pos) == ")") {
+        pos = pos + 1;
+        pause;
+      }
+      stack(items, parse());
+    }
+    typeshi node("list", items);
+  }
+  ong (t == ")") { fail("unexpected )"); }
+  ong (t == "'") {
+    hold q = stash();
+    stack(q, node("sym", "quote"));
+    stack(q, parse());
+    typeshi node("list", q);
+  }
+  ong (t == "#t") { typeshi TRUE; }
+  ong (t == "#f") { typeshi FALSE; }
+  hold n = digits(t);
+  ong (n != nil) { typeshi node("num", n); }
+  typeshi node("sym", t);
+}
+
+// ---- helpers for the evaluator and builtins ----
+
+motion truthy(v) {
+  typeshi !(tag_of(v) == "bool" && !val_of(v));
+}
+motion truth(b) {
+  ong (b) { typeshi TRUE; }
+  typeshi FALSE;
+}
+
+motion params_of(sig, k) {
+  hold names = stash();
+  hold i = k;
+  spin (i < size(sig)) {
+    hold p = grab(sig, i);
+    ong (tag_of(p) != "sym") { fail("parameter " + show(p) + " is not a name"); }
+    stack(names, val_of(p));
+    i = i + 1;
+  }
+  typeshi names;
+}
+
+// the body of a lambda or let: one expression, or several wrapped in a begin
+motion as_body(items, k) {
+  ong (size(items) <= k) { fail("empty body"); }
+  ong (size(items) == k + 1) { typeshi grab(items, k); }
+  hold b = stash();
+  stack(b, node("sym", "begin"));
+  hold i = k;
+  spin (i < size(items)) {
+    stack(b, grab(items, i));
+    i = i + 1;
+  }
+  typeshi node("list", b);
+}
+
+motion need(items, n, form) {
+  ong (size(items) != n) {
+    fail(form + " takes " + sayit(n - 1) + " parts, got " + sayit(size(items) - 1));
+  }
+}
+
+motion list_node(v, who) {
+  ong (tag_of(v) != "list") { fail(who + " wants a list, got " + show(v)); }
+  typeshi v;
+}
+
+// ---- evaluator ----
+// a spin, not plain recursion, for if / begin / let / closure calls: the last expression
+// replaces x and the loop goes around again, so Lisp tail calls don't grow TrapScript's stack
+
+motion eval(x, env) {
+  spin (nocap) {
+    hold t = tag_of(x);
+    hold items = val_of(x);
+    hold op = nil;
+    ong (t == "list" && size(items) > 0 && tag_of(grab(items, 0)) == "sym") {
+      op = val_of(grab(items, 0));
+    }
+
+    ong (t == "sym") {
+      typeshi lookup(env, items);
+    } wait (t != "list" || size(items) == 0) {
+      typeshi x;
+    } wait (op == "quote") {
+      need(items, 2, "quote");
+      typeshi grab(items, 1);
+    } wait (op == "if") {
+      ong (size(items) < 3 || size(items) > 4) { fail("if takes a test, a then, and maybe an else"); }
+      ong (truthy(eval(grab(items, 1), env))) {
+        x = grab(items, 2);
+      } wait (size(items) == 4) {
+        x = grab(items, 3);
+      } nah {
+        typeshi VOID;
+      }
+    } wait (op == "define") {
+      ong (size(items) < 3) { fail("define needs a name and a value"); }
+      hold target = grab(items, 1);
+      ong (tag_of(target) == "sym") {
+        need(items, 3, "define");
+        define_in(env, val_of(target), eval(grab(items, 2), env));
+      } nah {
+        // (define (name params...) body...)
+        hold sig = val_of(list_node(target, "define"));
+        ong (size(sig) == 0 || tag_of(grab(sig, 0)) != "sym") { fail("define needs a name"); }
+        define_in(env, val_of(grab(sig, 0)), make_fn(params_of(sig, 1), as_body(items, 2), env));
+      }
+      typeshi VOID;
+    } wait (op == "set!") {
+      need(items, 3, "set!");
+      assign(env, val_of(grab(items, 1)), eval(grab(items, 2), env));
+      typeshi VOID;
+    } wait (op == "lambda") {
+      ong (size(items) < 3) { fail("lambda needs parameters and a body"); }
+      typeshi make_fn(params_of(val_of(list_node(grab(items, 1), "lambda")), 0), as_body(items, 2), env);
+    } wait (op == "begin") {
+      ong (size(items) < 2) { fail("empty begin"); }
+      hold i = 1;
+      spin (i < size(items) - 1) {
+        eval(grab(items, i), env);
+        i = i + 1;
+      }
+      x = grab(items, size(items) - 1);
+    } wait (op == "let") {
+      ong (size(items) < 3) { fail("let needs bindings and a body"); }
+      hold inner = make_env(env);
+      hold binds = val_of(list_node(grab(items, 1), "let"));
+      hold i = 0;
+      spin (i < size(binds)) {
+        hold b = val_of(list_node(grab(binds, i), "let"));
+        ong (size(b) != 2) { fail("a let binding is (name value)"); }
+        define_in(inner, val_of(grab(b, 0)), eval(grab(b, 1), env));
+        i = i + 1;
+      }
+      env = inner;
+      x = as_body(items, 2);
+    } nah {
+      hold f = eval(grab(items, 0), env);
+      hold args = stash();
+      hold i = 1;
+      spin (i < size(items)) {
+        stack(args, eval(grab(items, i), env));
+        i = i + 1;
+      }
+      ong (tag_of(f) == "prim") { typeshi call_prim(val_of(f), args); }
+      ong (tag_of(f) != "fn") { fail(show(f) + " is not a function"); }
+      hold params = val_of(f);
+      ong (size(params) != size(args)) {
+        fail("expected " + sayit(size(params)) + " arguments but got " + sayit(size(args)));
+      }
+      env = make_env(grab(f, 3));
+      i = 0;
+      spin (i < size(params)) {
+        define_in(env, grab(params, i), grab(args, i));
+        i = i + 1;
+      }
+      x = grab(f, 2);
+    }
+  }
+}
+
+// ---- builtins ----
+
+motion num(v, who) {
+  ong (tag_of(v) != "num") { fail(who + " wants numbers, got " + show(v)); }
+  typeshi val_of(v);
+}
+
+motion arity(args, n, who) {
+  ong (size(args) != n) {
+    fail(who + " takes " + sayit(n) + " arguments, got " + sayit(size(args)));
+  }
+}
+
+// the whole part of a number, toward zero. TrapScript has no floor or %, so this finds it
+// bit by bit with powers of two, in a few dozen steps instead of counting up to it
+motion trunc(x) {
+  ong (x - x != 0) { fail("not a finite number"); }
+  ong (x < 0) { typeshi -trunc(-x); }
+  hold p = 1;
+  spin (p * 2 <= x) { p = p * 2; }
+  hold k = 0;
+  spin (p >= 1) {
+    ong (k + p <= x) { k = k + p; }
+    p = p / 2;
+  }
+  typeshi k;
+}
+
+motion divisor(args, who) {
+  arity(args, 2, who);
+  hold b = num(grab(args, 1), who);
+  ong (b == 0) { fail("division by zero"); }
+  typeshi b;
+}
+
+motion call_prim(name, args) {
+  ong (name == "+" || name == "*") {
+    hold acc = 0;
+    ong (name == "*") { acc = 1; }
+    hold i = 0;
+    spin (i < size(args)) {
+      hold n = num(grab(args, i), name);
+      ong (name == "+") { acc = acc + n; } nah { acc = acc * n; }
+      i = i + 1;
+    }
+    typeshi node("num", acc);
+  }
+  ong (name == "-") {
+    ong (size(args) == 1) { typeshi node("num", -num(grab(args, 0), name)); }
+    arity(args, 2, name);
+    typeshi node("num", num(grab(args, 0), name) - num(grab(args, 1), name));
+  }
+  ong (name == "/") {
+    hold b = divisor(args, name);
+    typeshi node("num", num(grab(args, 0), name) / b);
+  }
+  ong (name == "quotient") {
+    hold b = divisor(args, name);
+    typeshi node("num", trunc(num(grab(args, 0), name) / b));
+  }
+  ong (name == "remainder") {
+    hold b = divisor(args, name);
+    hold a = num(grab(args, 0), name);
+    typeshi node("num", a - b * trunc(a / b));
+  }
+  ong (name == "=" || name == "<" || name == ">" || name == "<=" || name == ">=") {
+    arity(args, 2, name);
+    hold a = num(grab(args, 0), name);
+    hold b = num(grab(args, 1), name);
+    ong (name == "=") { typeshi truth(a == b); }
+    ong (name == "<") { typeshi truth(a < b); }
+    ong (name == ">") { typeshi truth(a > b); }
+    ong (name == "<=") { typeshi truth(a <= b); }
+    typeshi truth(a >= b);
+  }
+  ong (name == "list") { typeshi node("list", args); }
+  ong (name == "car") {
+    arity(args, 1, name);
+    hold xs = val_of(list_node(grab(args, 0), name));
+    ong (size(xs) == 0) { fail("car of an empty list"); }
+    typeshi grab(xs, 0);
+  }
+  ong (name == "cdr") {
+    arity(args, 1, name);
+    hold xs = val_of(list_node(grab(args, 0), name));
+    ong (size(xs) == 0) { fail("cdr of an empty list"); }
+    hold rest = stash();
+    hold i = 1;
+    spin (i < size(xs)) {
+      stack(rest, grab(xs, i));
+      i = i + 1;
+    }
+    typeshi node("list", rest);
+  }
+  ong (name == "cons") {
+    arity(args, 2, name);
+    hold xs = val_of(list_node(grab(args, 1), name));
+    hold out = stash();
+    stack(out, grab(args, 0));
+    hold i = 0;
+    spin (i < size(xs)) {
+      stack(out, grab(xs, i));
+      i = i + 1;
+    }
+    typeshi node("list", out);
+  }
+  ong (name == "null?") {
+    arity(args, 1, name);
+    hold v = grab(args, 0);
+    typeshi truth(tag_of(v) == "list" && size(val_of(v)) == 0);
+  }
+  ong (name == "length") {
+    arity(args, 1, name);
+    typeshi node("num", size(val_of(list_node(grab(args, 0), name))));
+  }
+  ong (name == "not") {
+    arity(args, 1, name);
+    typeshi truth(!truthy(grab(args, 0)));
+  }
+  ong (name == "eq?") {
+    arity(args, 2, name);
+    hold a = grab(args, 0);
+    hold b = grab(args, 1);
+    typeshi truth(tag_of(a) == tag_of(b) && tag_of(a) != "list" && val_of(a) == val_of(b)
+      || a == b);
+  }
+  // display
+  arity(args, 1, name);
+  spittin show(grab(args, 0));
+  typeshi VOID;
+}
+
+hold global = make_env(nil);
+hold builtins = stash();
+stack(builtins, "+"); stack(builtins, "-"); stack(builtins, "*"); stack(builtins, "/");
+stack(builtins, "quotient"); stack(builtins, "remainder");
+stack(builtins, "="); stack(builtins, "<"); stack(builtins, ">");
+stack(builtins, "<="); stack(builtins, ">=");
+stack(builtins, "list"); stack(builtins, "car"); stack(builtins, "cdr"); stack(builtins, "cons");
+stack(builtins, "null?"); stack(builtins, "length"); stack(builtins, "not"); stack(builtins, "eq?");
+stack(builtins, "display");
+hold b = 0;
+spin (b < size(builtins)) {
+  define_in(global, grab(builtins, b), node("prim", grab(builtins, b)));
+  b = b + 1;
+}
+
+// ---- the top level ----
+
+// runs every expression in one chunk of source. each one is a deal: if it fails, every
+// define and set! it made is undone, and the rest of the chunk is skipped
+motion run(src) {
+  toks = tokenize(src);
+  pos = 0;
+  spin (pos < size(toks)) {
+    deal {
+      hold v = eval(parse(), global);
+      ong (tag_of(v) != "void") { spittin "=> " + show(v); }
+    } we out {
+      spittin "   (rolled back)";
+      pos = size(toks);
+    }
+  }
+}
+
+// the text of a line before any ; comment
+motion strip(line) {
+  hold i = 0;
+  spin (i < size(line)) {
+    ong (slice(line, i, i + 1) == ";") { typeshi slice(line, 0, i); }
+    i = i + 1;
+  }
+  typeshi line;
+}
+
+// how much a line opens: one for each ( and minus one for each )
+motion depth_of(line) {
+  hold d = 0;
+  hold i = 0;
+  spin (i < size(line)) {
+    hold ch = slice(line, i, i + 1);
+    ong (ch == "(") { d = d + 1; } wait (ch == ")") { d = d - 1; }
+    i = i + 1;
+  }
+  typeshi d;
+}
+
+// lines gather in a buffer until their parentheses balance, then run together
+hold buffer = "";
+hold depth = 0;
+hold line;
+spin (line = spill()) {
+  hold code = strip(line);
+  buffer = buffer + " " + code;
+  depth = depth + depth_of(code);
+  ong (depth <= 0) {
+    run(buffer);
+    buffer = "";
+    depth = 0;
+  }
+}
+ong (depth > 0) { spittin "error: the input ended inside an unclosed ("; }
+
+spittin "---";
+spittin "gas spent: " + sayit(tank - gas_left()) + " steps";
