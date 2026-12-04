@@ -2,7 +2,7 @@ use std::io;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::environment::Environment;
+use crate::environment::{Environment, Undo};
 use crate::receipt::Limits;
 use crate::runtime::Runtime;
 use crate::value::{Native, Stash, Value};
@@ -175,9 +175,12 @@ fn stash(_runtime: &mut Runtime, _arguments: &[Value]) -> Result<Value, String> 
 
 // stack(stash, value): puts value on the end of the stash. it changes the stash itself, which
 // every name holding it will see, and answers nil: the change is the point, not a result
-fn stack(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
+fn stack(runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     let stash = stash_argument(&arguments[0], "stack")?;
     stash.items.borrow_mut().push(arguments[1].clone());
+    runtime.journal.record(|| Undo::Stacked {
+        stash: Rc::clone(stash),
+    });
     Ok(Value::Nil)
 }
 
@@ -194,11 +197,16 @@ fn grab(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
 // put(stash, position, value): replaces the value at a position that already holds one. it
 // never grows the stash, so a typo'd position can't leave a gap of nothing behind it; stack
 // is the only way to add
-fn put(_runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
+fn put(runtime: &mut Runtime, arguments: &[Value]) -> Result<Value, String> {
     let stash = stash_argument(&arguments[0], "put")?;
     let mut items = stash.items.borrow_mut();
     let index = stash_position(&arguments[1], items.len())?;
-    items[index] = arguments[2].clone();
+    let previous = std::mem::replace(&mut items[index], arguments[2].clone());
+    runtime.journal.record(|| Undo::Put {
+        stash: Rc::clone(stash),
+        index,
+        value: previous,
+    });
     Ok(Value::Nil)
 }
 

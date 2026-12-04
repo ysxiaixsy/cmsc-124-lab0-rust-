@@ -29,10 +29,16 @@ pub enum Stmt {
         line: usize,
     },
     // hold: creates a binding. the name keeps its whole token so errors can report its line
-    Hold { name: Token, initializer: Option<Expr> },
+    Hold {
+        name: Token,
+        initializer: Option<Expr>,
+    },
     // locked: creates a binding that can never be assigned to or redeclared. it always has a
     // value, because there would be no later chance to give it one
-    Locked { name: Token, value: Expr },
+    Locked {
+        name: Token,
+        value: Expr,
+    },
     // { ... }: its statements run in a new innermost scope that ends at the closing brace
     Block {
         statements: Vec<Stmt>,
@@ -90,12 +96,30 @@ pub enum Literal {
 pub enum Expr {
     Literal(Literal),
     Grouping(Box<Expr>),
-    Unary { operator: Token, right: Box<Expr> },
-    Binary { left: Box<Expr>, operator: Token, right: Box<Expr> },
+    Unary {
+        operator: Token,
+        right: Box<Expr>,
+    },
+    Binary {
+        left: Box<Expr>,
+        operator: Token,
+        right: Box<Expr>,
+    },
     // && and ||. kept apart from Binary because the right operand may never be evaluated
-    Logical { left: Box<Expr>, operator: Token, right: Box<Expr> },
+    Logical {
+        left: Box<Expr>,
+        operator: Token,
+        right: Box<Expr>,
+    },
     // callee(arguments). the opening parenthesis is kept so a failed call can report its line
-    Call { callee: Box<Expr>, paren: Token, arguments: Vec<Expr> },
+    Call {
+        callee: Box<Expr>,
+        paren: Token,
+        arguments: Vec<Expr>,
+    },
     Variable(Token),
-    Assign { name: Token, value: Box<Expr> },
+    Assign {
+        name: Token,
+        value: Box<Expr>,
+    },
 }

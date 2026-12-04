@@ -6,6 +6,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: chmod +x build.sh run
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
       - run: ./build.sh
       # what the harness can't reach: it passes no flags but a mode and gives no standard input
       - name: check --version, the name --help uses, and a byte-order mark piped to spill
